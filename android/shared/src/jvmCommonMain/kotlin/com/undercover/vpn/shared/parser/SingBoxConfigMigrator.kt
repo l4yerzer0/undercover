@@ -391,6 +391,7 @@ object SingBoxConfigMigrator {
 
         var foundFakeIpServer = false
         val newServers = JSONArray()
+        val emptyDirectTags = findEmptyDirectOutboundTags(root)
 
         for (i in 0 until servers.length()) {
             val item = servers.get(i)
@@ -536,6 +537,16 @@ object SingBoxConfigMigrator {
                 serverObj.remove("server")
                 serverObj.remove("server_port")
                 serverObj.remove("domain_resolver")
+                if (serverObj.has("detour")) {
+                    serverObj.remove("detour")
+                    modified = true
+                }
+            } else if (serverObj.has("detour")) {
+                val detourTag = serverObj.optString("detour", "")
+                if (detourTag in emptyDirectTags) {
+                    serverObj.remove("detour")
+                    modified = true
+                }
             }
 
             newServers.put(serverObj)
@@ -691,6 +702,32 @@ object SingBoxConfigMigrator {
         }
 
         return modified
+    }
+
+    private fun findEmptyDirectOutboundTags(root: JSONObject): Set<String> {
+        val outbounds = root.optJSONArray("outbounds") ?: return emptySet()
+        val result = mutableSetOf<String>()
+        for (i in 0 until outbounds.length()) {
+            val ob = outbounds.optJSONObject(i) ?: continue
+            if (ob.optString("type") == "direct") {
+                val tag = ob.optString("tag", "")
+                if (tag.isNotEmpty()) {
+                    var isEmpty = true
+                    val keys = ob.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (k != "type" && k != "tag") {
+                            isEmpty = false
+                            break
+                        }
+                    }
+                    if (isEmpty) {
+                        result.add(tag)
+                    }
+                }
+            }
+        }
+        return result
     }
 
     private fun migrateLegacyDnsAddress(serverObj: JSONObject, address: String) {

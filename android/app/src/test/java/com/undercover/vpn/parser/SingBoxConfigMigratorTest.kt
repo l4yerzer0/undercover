@@ -752,4 +752,53 @@ class SingBoxConfigMigratorTest {
             assertNotEquals("dns", ob.optString("type"))
         }
     }
+
+    @Test
+    fun testStripDnsDetourToEmptyDirectOutbound() {
+        val legacyConfig = """
+            {
+              "dns": {
+                "servers": [
+                  {
+                    "tag": "local",
+                    "detour": "direct",
+                    "address": "tcp://1.1.1.1",
+                    "strategy": "ipv4_only",
+                    "address_strategy": "prefer_ipv4"
+                  },
+                  {
+                    "tag": "bound-dns",
+                    "detour": "direct-bound",
+                    "address": "tcp://8.8.8.8"
+                  }
+                ]
+              },
+              "outbounds": [
+                {
+                  "tag": "direct",
+                  "type": "direct"
+                },
+                {
+                  "tag": "direct-bound",
+                  "type": "direct",
+                  "bind_interface": "eth0"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val migrated = SingBoxConfigMigrator.migrate(legacyConfig)
+        val root = JSONObject(migrated)
+        val servers = root.getJSONObject("dns").getJSONArray("servers")
+
+        val local = servers.getJSONObject(0)
+        assertEquals("local", local.getString("tag"))
+        assertEquals("tcp", local.getString("type"))
+        assertEquals("1.1.1.1", local.getString("server"))
+        assertFalse("detour to empty direct outbound must be stripped", local.has("detour"))
+
+        val bound = servers.getJSONObject(1)
+        assertEquals("bound-dns", bound.getString("tag"))
+        assertEquals("direct-bound", bound.getString("detour"))
+    }
 }
