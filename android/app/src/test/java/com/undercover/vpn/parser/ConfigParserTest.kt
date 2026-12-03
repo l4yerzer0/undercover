@@ -88,4 +88,65 @@ class ConfigParserTest {
         assertTrue(ConfigParser.isSupportedUri(wrappedPlain))
         assertEquals("Wrapped-Plain-Node", ConfigParser.parseUriToName(wrappedPlain))
     }
+
+    @Test
+    fun testParseXrayJsonArrayWithFinalmask() {
+        val happArrayJson = """
+            [
+              {
+                "remarks": "🇩🇪 Germany",
+                "outbounds": [
+                  {
+                    "tag": "proxy",
+                    "protocol": "vless",
+                    "settings": {
+                      "vnext": [
+                        { "address": "example.com", "port": 443, "users": [{"id": "11111111-1111-1111-1111-111111111111", "encryption": "none"}] }
+                      ]
+                    },
+                    "streamSettings": {
+                      "network": "tcp",
+                      "security": "reality",
+                      "finalmask": {
+                        "tcp": [
+                          { "type": "fragment", "settings": { "length": "10-20", "packets": "tlshello", "interval": "10-20" } }
+                        ]
+                      }
+                    }
+                  },
+                  { "tag": "direct", "protocol": "freedom" }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val result = com.undercover.vpn.shared.parser.SubscriptionContentParser.toMultiCoreConfig(happArrayJson)
+        assertNotNull(result)
+        assertTrue(result!!.xrayConfigsByTag.containsKey("🇩🇪 Germany"))
+
+        val xrayJson = org.json.JSONObject(result.xrayConfigsByTag["🇩🇪 Germany"]!!)
+        val ob = xrayJson.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("proxy", ob.getString("tag"))
+        assertTrue(ob.getJSONObject("streamSettings").has("finalmask"))
+
+        val singBox = org.json.JSONObject(result.singBoxJson)
+        val outbounds = singBox.getJSONArray("outbounds")
+        assertEquals("selector", outbounds.getJSONObject(0).getString("type"))
+        assertEquals("socks", outbounds.getJSONObject(1).getString("type"))
+        assertEquals("🇩🇪 Germany", outbounds.getJSONObject(1).getString("tag"))
+    }
+
+    @Test
+    fun testRequiresXrayCoreForFmParameter() {
+        val fmEncoded = java.net.URLEncoder.encode("""{"tcp":[{"type":"fragment","settings":{"length":"10-20","packets":"tlshello"}}]}""", "UTF-8")
+        val uri = "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=reality&sni=example.com&fm=$fmEncoded#FragNode"
+        assertTrue(com.undercover.vpn.shared.parser.XrayConfigGenerator.requiresXrayCore(uri))
+
+        val xrayStr = com.undercover.vpn.shared.parser.XrayConfigGenerator.generateXrayConfigFromUri(uri)
+        assertNotNull(xrayStr)
+        val xrayObj = org.json.JSONObject(xrayStr!!)
+        val stream = xrayObj.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
+        assertTrue(stream.has("finalmask"))
+        assertEquals("fragment", stream.getJSONObject("finalmask").getJSONArray("tcp").getJSONObject(0).getString("type"))
+    }
 }

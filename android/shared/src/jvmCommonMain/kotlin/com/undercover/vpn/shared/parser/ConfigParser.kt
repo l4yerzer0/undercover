@@ -405,6 +405,65 @@ object ConfigParser {
         )
     }
 
+    fun parseXrayJsonArray(jsonArrayText: String): MultiCoreConfigResult? {
+        val arr = try {
+            JSONArray(jsonArrayText)
+        } catch (_: Exception) {
+            return null
+        }
+        if (arr.length() == 0) return null
+
+        val outbounds = JSONArray()
+        val nodeTags = mutableListOf<String>()
+        val usedTags = mutableSetOf<String>()
+        val nodeOutboundObjects = mutableListOf<JSONObject>()
+        val xrayConfigsByTag = LinkedHashMap<String, String>()
+
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val itemOutbounds = item.optJSONArray("outbounds") ?: continue
+
+            var mainOutbound: JSONObject? = null
+            for (j in 0 until itemOutbounds.length()) {
+                val ob = itemOutbounds.optJSONObject(j) ?: continue
+                val proto = ob.optString("protocol", "").lowercase()
+                if (proto !in setOf("freedom", "blackhole", "dns", "")) {
+                    mainOutbound = ob
+                    break
+                }
+            }
+            if (mainOutbound == null) continue
+
+            val baseName = item.optString("remarks", "").trim()
+                .ifEmpty { mainOutbound.optString("tag", "").trim() }
+                .ifEmpty { "Node ${i + 1}" }
+            val tag = deduplicateTag(baseName, usedTags)
+            nodeTags.add(tag)
+            xrayConfigsByTag[tag] = XrayConfigGenerator.buildBridgeConfigFromXrayOutbound(mainOutbound)
+            nodeOutboundObjects.add(buildXrayBridgeSocksOutbound(tag))
+        }
+
+        if (nodeTags.isEmpty()) return null
+
+        outbounds.put(
+            JSONObject(
+                mapOf(
+                    "type" to "selector",
+                    "tag" to "proxy",
+                    "outbounds" to JSONArray().also { tags -> nodeTags.forEach { tags.put(it) } },
+                    "default" to nodeTags.first(),
+                ),
+            ),
+        )
+        nodeOutboundObjects.forEach { outbounds.put(it) }
+        outbounds.put(JSONObject(mapOf("type" to "direct", "tag" to "direct-out")))
+
+        return MultiCoreConfigResult(
+            singBoxJson = buildSingBoxJson(outbounds),
+            xrayConfigsByTag = xrayConfigsByTag,
+        )
+    }
+
     private fun deduplicateTag(base: String, usedTags: MutableSet<String>): String {
         var tag = base
         var suffix = 2

@@ -29,14 +29,14 @@ object SubscriptionContentParser {
 
         // A sing-box configuration object is returned as-is; the caller migrates/validates it.
         if (text.startsWith("{")) return MultiCoreConfigResult(singBoxJson = text)
-        // A bare JSON array is not a valid sing-box root configuration.
-        if (text.startsWith("[")) return null
+        // A JSON array of Xray/Happ profile configs is converted into a multi-core sing-box + xray bundle.
+        if (text.startsWith("[")) return ConfigParser.parseXrayJsonArray(text)
 
         // base64 payload: may decode to a JSON config or to a URI list.
         decodeBase64Lenient(text)?.let { decoded ->
             val decodedTrimmed = decoded.trim()
             if (decodedTrimmed.isNotEmpty() && decodedTrimmed != text &&
-                (decodedTrimmed.startsWith("{") || decodedTrimmed.contains("://"))
+                (decodedTrimmed.startsWith("{") || decodedTrimmed.startsWith("[") || decodedTrimmed.contains("://"))
             ) {
                 normalizeMultiCore(decodedTrimmed, depth + 1)?.let { return it }
             }

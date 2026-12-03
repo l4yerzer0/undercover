@@ -18,7 +18,8 @@ object XrayConfigGenerator {
         return lower.contains("type=xhttp") ||
             lower.contains("type=splithttp") ||
             lower.contains("type=kcp") ||
-            lower.contains("type=mkcp")
+            lower.contains("type=mkcp") ||
+            lower.contains("fm=")
     }
 
     fun detectNetworkLabel(uriString: String): String {
@@ -85,11 +86,23 @@ object XrayConfigGenerator {
             else -> null
         } ?: return null
 
+        return buildBridgeConfigFromXrayOutbound(outbound, socksPort, auth)
+    }
+
+    fun buildBridgeConfigFromXrayOutbound(
+        outbound: JSONObject,
+        socksPort: Int = LOCAL_SOCKS_PORT,
+        auth: XrayBridgeAuth? = null,
+    ): String {
+        val normalizedOutbound = JSONObject(outbound.toString()).apply {
+            put("tag", "proxy")
+        }
+
         val root = JSONObject()
         root.put("log", JSONObject().put("loglevel", "warning"))
 
         val dns = JSONObject()
-        dns.put("servers", JSONArray().put("8.8.8.8").put("77.88.88.88").put("1.1.1.1"))
+        dns.put("servers", JSONArray().put("localhost").put("77.88.88.88").put("8.8.8.8"))
         root.put("dns", dns)
 
         val socksInbound = buildSocksInbound("socks-in", socksPort, auth)
@@ -99,7 +112,7 @@ object XrayConfigGenerator {
             put("tag", "direct")
             put("protocol", "freedom")
         }
-        root.put("outbounds", JSONArray().put(outbound).put(directOutbound))
+        root.put("outbounds", JSONArray().put(normalizedOutbound).put(directOutbound))
 
         return root.toString(2)
     }
@@ -468,6 +481,13 @@ object XrayConfigGenerator {
                 query["path"]?.takeIf { it.isNotEmpty() }?.let { hu.put("path", it) }
                 query["host"]?.takeIf { it.isNotEmpty() }?.let { hu.put("host", it) }
                 stream.put("httpupgradeSettings", hu)
+            }
+        }
+
+        query["fm"]?.takeIf { it.isNotEmpty() }?.let { fmStr ->
+            try {
+                stream.put("finalmask", JSONObject(fmStr))
+            } catch (_: Exception) {
             }
         }
 
