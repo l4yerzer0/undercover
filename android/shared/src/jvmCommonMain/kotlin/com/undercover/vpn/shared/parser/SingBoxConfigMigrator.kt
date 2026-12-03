@@ -161,6 +161,10 @@ object SingBoxConfigMigrator {
                     inbound.put("stack", "gvisor")
                     modified = true
                 }
+                if (inbound.has("gso")) {
+                    inbound.remove("gso")
+                    modified = true
+                }
             }
 
             // 2. Legacy sniffing and strategy fields on inbounds
@@ -246,7 +250,7 @@ object SingBoxConfigMigrator {
             }
 
             // 2. Legacy wireguard outbound -> migrate to root endpoints
-            if (type == "wireguard" && (outbound.has("server") || outbound.has("peer_public_key"))) {
+            if (type == "wireguard" && (outbound.has("server") || outbound.has("peer_public_key") || outbound.has("peers"))) {
                 val endpoints = root.optJSONArray("endpoints") ?: JSONArray().also { root.put("endpoints", it) }
                 val ep = JSONObject().apply {
                     put("type", "wireguard")
@@ -255,16 +259,21 @@ object SingBoxConfigMigrator {
                     if (addr != null) put("address", addr)
                     if (outbound.has("private_key")) put("private_key", outbound.optString("private_key"))
                     if (outbound.has("mtu")) put("mtu", outbound.optInt("mtu"))
+                    if (outbound.has("detour")) put("detour", outbound.optString("detour"))
 
-                    val peer = JSONObject().apply {
-                        if (outbound.has("server")) put("address", outbound.optString("server"))
-                        if (outbound.has("server_port")) put("port", outbound.optInt("server_port", 51820))
-                        if (outbound.has("peer_public_key")) put("public_key", outbound.optString("peer_public_key"))
-                        if (outbound.has("pre_shared_key")) put("pre_shared_key", outbound.optString("pre_shared_key"))
-                        if (outbound.has("reserved")) put("reserved", outbound.opt("reserved"))
-                        put("allowed_ips", JSONArray().apply { put("0.0.0.0/0"); put("::/0") })
+                    if (outbound.has("peers")) {
+                        put("peers", outbound.optJSONArray("peers"))
+                    } else {
+                        val peer = JSONObject().apply {
+                            if (outbound.has("server")) put("address", outbound.optString("server"))
+                            if (outbound.has("server_port")) put("port", outbound.optInt("server_port", 51820))
+                            if (outbound.has("peer_public_key")) put("public_key", outbound.optString("peer_public_key"))
+                            if (outbound.has("pre_shared_key")) put("pre_shared_key", outbound.optString("pre_shared_key"))
+                            if (outbound.has("reserved")) put("reserved", outbound.opt("reserved"))
+                            put("allowed_ips", JSONArray().apply { put("0.0.0.0/0"); put("::/0") })
+                        }
+                        put("peers", JSONArray().apply { put(peer) })
                     }
-                    put("peers", JSONArray().apply { put(peer) })
                 }
                 endpoints.put(ep)
                 modified = true
@@ -392,19 +401,20 @@ object SingBoxConfigMigrator {
         var foundFakeIpServer = false
         val newServers = JSONArray()
         val emptyDirectTags = findEmptyDirectOutboundTags(root)
+        val rcodeServers = mutableMapOf<String, String>()
 
         for (i in 0 until servers.length()) {
             val item = servers.get(i)
             if (item is String) {
                 modified = true
                 val obj = JSONObject()
-                when (item) {
-                    "local" -> {
+                when {
+                    item == "local" -> {
                         obj.put("tag", "local")
                         obj.put("type", "local")
                         newServers.put(obj)
                     }
-                    "fakeip" -> {
+                    item == "fakeip" -> {
                         if (fakeIpEnabled) {
                             foundFakeIpServer = true
                             obj.put("tag", "fakeip")
@@ -413,6 +423,9 @@ object SingBoxConfigMigrator {
                             if (fakeIpInet6Range != null) obj.put("inet6_range", fakeIpInet6Range)
                             newServers.put(obj)
                         }
+                    }
+                    item.startsWith("rcode://") -> {
+                        rcodeServers["dns-$i"] = mapLegacyRcode(item)
                     }
                     else -> {
                         obj.put("tag", "dns-$i")
@@ -528,6 +541,15 @@ object SingBoxConfigMigrator {
                 continue
             }
 
+            if (address.startsWith("rcode://") || type == "rcode") {
+                val rcodeSource = if (address.startsWith("rcode://")) address else "rcode://${serverObj.optString("rcode", "success")}"
+                if (tag.isNotEmpty()) {
+                    rcodeServers[tag] = mapLegacyRcode(rcodeSource)
+                }
+                modified = true
+                continue
+            }
+
             if (address.isNotEmpty()) {
                 migrateLegacyDnsAddress(serverObj, address)
                 modified = true
@@ -600,62 +622,11 @@ object SingBoxConfigMigrator {
         // 6. Migrate dns.rules
         val dnsRules = dns.optJSONArray("rules")
         if (dnsRules != null) {
-            val newDnsRules = JSONArray()
-            for (i in 0 until dnsRules.length()) {
-                val rule = dnsRules.optJSONObject(i) ?: continue
-                rule.remove("type") // Remove "type": "field"
-                rule.remove("address_strategy")
-                rule.remove("address_resolver")
-
-                // Handle legacy outbound match in dns.rules
-                if (rule.has("outbound")) {
-                    val ob = rule.opt("outbound")
-                    val isAny = ob == "any" || (ob is JSONArray && jsonArrayContains(ob, "any"))
-                    val server = rule.optString("server", "")
-
-                    if (isAny && server.isNotEmpty()) {
-                        val route = root.optJSONObject("route") ?: JSONObject().also { root.put("route", it) }
-                        if (!route.has("default_domain_resolver")) {
-                            route.put("default_domain_resolver", server)
-                            modified = true
-                        }
-                    }
-
-                    rule.remove("outbound")
-                    modified = true
-
-                    // If the rule was ONLY matching outbound and setting server, remove it entirely
-                    if (rule.length() == 1 && rule.has("server")) {
-                        continue
-                    }
-                }
-
-                // Handle legacy geosite / geoip in dns rules
-                if (rule.has("geoip")) {
-                    val g = rule.opt("geoip")
-                    if (g == "private" || (g is JSONArray && g.length() == 1 && g.optString(0) == "private")) {
-                        rule.put("ip_is_private", true)
-                    } else {
-                        rule.put("rule_set", convertGeoToRuleSet("geoip", g))
-                    }
-                    rule.remove("geoip")
-                    modified = true
-                }
-                if (rule.has("geosite")) {
-                    rule.put("rule_set", convertGeoToRuleSet("geosite", rule.opt("geosite")))
-                    rule.remove("geosite")
-                    modified = true
-                }
-
-                // If rule matches IP response fields, ensure match_response = true
-                if ((rule.has("ip_cidr") || rule.has("ip_is_private")) && !rule.has("match_response") && !rule.has("action")) {
-                    rule.put("match_response", true)
-                    modified = true
-                }
-
-                newDnsRules.put(rule)
+            val (newDnsRules, rulesModified) = migrateDnsRulesArray(dnsRules, root, rcodeServers)
+            if (rulesModified) {
+                dns.put("rules", newDnsRules)
+                modified = true
             }
-            dns.put("rules", newDnsRules)
         }
 
         // 7. Auto-fix ConfigParser-generated profiles where cloudflare-doh (1.1.1.1) has no detour
@@ -730,6 +701,124 @@ object SingBoxConfigMigrator {
         return result
     }
 
+    private fun mapLegacyRcode(address: String): String {
+        val raw = address.removePrefix("rcode://").trim().lowercase()
+        return when (raw) {
+            "success", "noerror" -> "NOERROR"
+            "refused" -> "REFUSED"
+            "name_error", "nxdomain" -> "NXDOMAIN"
+            "notimp" -> "NOTIMP"
+            "formerr" -> "FORMERR"
+            "servfail" -> "SERVFAIL"
+            else -> raw.uppercase().ifEmpty { "NOERROR" }
+        }
+    }
+
+    private fun migrateDnsRulesArray(
+        dnsRules: JSONArray,
+        root: JSONObject,
+        rcodeServers: Map<String, String>,
+    ): Pair<JSONArray, Boolean> {
+        val newDnsRules = JSONArray()
+        var modified = false
+
+        for (i in 0 until dnsRules.length()) {
+            val rule = dnsRules.optJSONObject(i) ?: continue
+
+            if (rule.optString("type") == "field") {
+                rule.remove("type")
+                modified = true
+            }
+            if (rule.has("address_strategy")) {
+                rule.remove("address_strategy")
+                modified = true
+            }
+            if (rule.has("address_resolver")) {
+                rule.remove("address_resolver")
+                modified = true
+            }
+
+            if (rule.optString("type") == "logical" && rule.has("rules")) {
+                val sub = rule.optJSONArray("rules")
+                if (sub != null) {
+                    val (migratedSub, subMod) = migrateDnsRulesArray(sub, root, rcodeServers)
+                    if (subMod) {
+                        rule.put("rules", migratedSub)
+                        modified = true
+                    }
+                }
+            }
+
+            // Handle legacy outbound match in dns.rules
+            if (rule.has("outbound")) {
+                val ob = rule.opt("outbound")
+                val isAny = ob == "any" || (ob is JSONArray && jsonArrayContains(ob, "any"))
+                val server = rule.optString("server", "")
+
+                if (isAny && server.isNotEmpty() && server !in rcodeServers) {
+                    val route = root.optJSONObject("route") ?: JSONObject().also { root.put("route", it) }
+                    if (!route.has("default_domain_resolver")) {
+                        route.put("default_domain_resolver", server)
+                        modified = true
+                    }
+                }
+
+                rule.remove("outbound")
+                modified = true
+
+                // If the rule was ONLY matching outbound and setting server, remove it entirely
+                if (rule.length() == 1 && rule.has("server")) {
+                    continue
+                }
+            }
+
+            // Handle legacy geosite / geoip in dns rules
+            if (rule.has("geoip")) {
+                val g = rule.opt("geoip")
+                if (g == "private" || (g is JSONArray && g.length() == 1 && g.optString(0) == "private")) {
+                    rule.put("ip_is_private", true)
+                } else {
+                    rule.put("rule_set", convertGeoToRuleSet("geoip", g))
+                }
+                rule.remove("geoip")
+                modified = true
+            }
+            if (rule.has("geosite")) {
+                rule.put("rule_set", convertGeoToRuleSet("geosite", rule.opt("geosite")))
+                rule.remove("geosite")
+                modified = true
+            }
+            if (rule.has("source_geoip")) {
+                rule.put("rule_set", convertGeoToRuleSet("geoip", rule.opt("source_geoip")))
+                rule.put("rule_set_ipcidr_match_source", true)
+                rule.remove("source_geoip")
+                modified = true
+            }
+
+            // Migrate server pointing to a removed rcode:// server into predefined action
+            if (rule.has("server")) {
+                val srv = rule.optString("server", "")
+                val mappedRcode = rcodeServers[srv]
+                if (mappedRcode != null) {
+                    rule.remove("server")
+                    rule.put("action", "predefined")
+                    rule.put("rcode", mappedRcode)
+                    modified = true
+                }
+            }
+
+            // If rule matches IP response fields, ensure match_response = true
+            if ((rule.has("ip_cidr") || rule.has("ip_is_private")) && !rule.has("match_response") && !rule.has("action")) {
+                rule.put("match_response", true)
+                modified = true
+            }
+
+            newDnsRules.put(rule)
+        }
+
+        return newDnsRules to modified
+    }
+
     private fun migrateLegacyDnsAddress(serverObj: JSONObject, address: String) {
         serverObj.remove("address")
 
@@ -744,7 +833,9 @@ object SingBoxConfigMigrator {
                 serverObj.put("type", "https")
                 try {
                     val uri = URI(address)
-                    serverObj.put("server", uri.host ?: address.removePrefix("https://").removePrefix("http://").substringBefore("/"))
+                    val host = (uri.host ?: address.removePrefix("https://").removePrefix("http://").substringBefore("/"))
+                        .removeSurrounding("[", "]")
+                    serverObj.put("server", host)
                     if (uri.port > 0) serverObj.put("server_port", uri.port)
                     val path = uri.rawPath
                     if (!path.isNullOrEmpty() && path != "/") {
@@ -754,56 +845,46 @@ object SingBoxConfigMigrator {
                     serverObj.put("server", address.removePrefix("https://").removePrefix("http://").substringBefore("/"))
                 }
             }
-            address.startsWith("tls://") -> {
-                serverObj.put("type", "tls")
-                val clean = address.removePrefix("tls://")
-                val host = clean.substringBefore(":")
-                val port = clean.substringAfter(":", "").toIntOrNull()
-                serverObj.put("server", host)
-                if (port != null && port > 0) serverObj.put("server_port", port)
-            }
-            address.startsWith("tcp://") -> {
-                serverObj.put("type", "tcp")
-                val clean = address.removePrefix("tcp://")
-                val host = clean.substringBefore(":")
-                val port = clean.substringAfter(":", "").toIntOrNull()
-                serverObj.put("server", host)
-                if (port != null && port > 0) serverObj.put("server_port", port)
-            }
-            address.startsWith("udp://") -> {
-                serverObj.put("type", "udp")
-                val clean = address.removePrefix("udp://")
-                val host = clean.substringBefore(":")
-                val port = clean.substringAfter(":", "").toIntOrNull()
-                serverObj.put("server", host)
-                if (port != null && port > 0) serverObj.put("server_port", port)
-            }
-            address.startsWith("quic://") -> {
-                serverObj.put("type", "quic")
-                val clean = address.removePrefix("quic://")
-                val host = clean.substringBefore(":")
-                val port = clean.substringAfter(":", "").toIntOrNull()
-                serverObj.put("server", host)
-                if (port != null && port > 0) serverObj.put("server_port", port)
-            }
-            address.startsWith("h3://") -> {
-                serverObj.put("type", "h3")
-                val clean = address.removePrefix("h3://")
-                val host = clean.substringBefore(":")
-                val port = clean.substringAfter(":", "").toIntOrNull()
-                serverObj.put("server", host)
-                if (port != null && port > 0) serverObj.put("server_port", port)
-            }
+            address.startsWith("tls://") -> applyDnsSchemeHostPort(serverObj, "tls", address)
+            address.startsWith("tcp://") -> applyDnsSchemeHostPort(serverObj, "tcp", address)
+            address.startsWith("udp://") -> applyDnsSchemeHostPort(serverObj, "udp", address)
+            address.startsWith("quic://") -> applyDnsSchemeHostPort(serverObj, "quic", address)
+            address.startsWith("h3://") -> applyDnsSchemeHostPort(serverObj, "h3", address)
             else -> {
                 if (!serverObj.has("type")) {
-                    serverObj.put("type", "udp")
-                    val host = address.substringBefore(":")
-                    val port = address.substringAfter(":", "").toIntOrNull()
-                    serverObj.put("server", host)
-                    if (port != null && port > 0) serverObj.put("server_port", port)
+                    applyDnsSchemeHostPort(serverObj, "udp", "udp://$address")
                 }
             }
         }
+    }
+
+    private fun applyDnsSchemeHostPort(serverObj: JSONObject, type: String, addressWithScheme: String) {
+        serverObj.put("type", type)
+        try {
+            val uri = URI(addressWithScheme)
+            val uriHost = uri.host
+            if (!uriHost.isNullOrEmpty()) {
+                serverObj.put("server", uriHost.removeSurrounding("[", "]"))
+                if (uri.port > 0) serverObj.put("server_port", uri.port)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        val clean = addressWithScheme.substringAfter("://").substringBefore("/")
+        if (clean.startsWith("[")) {
+            val endBracket = clean.indexOf(']')
+            if (endBracket > 0) {
+                serverObj.put("server", clean.substring(1, endBracket))
+                val portStr = clean.substring(endBracket + 1).removePrefix(":")
+                val port = portStr.toIntOrNull()
+                if (port != null && port > 0) serverObj.put("server_port", port)
+                return
+            }
+        }
+        val host = clean.substringBefore(":")
+        val port = clean.substringAfter(":", "").toIntOrNull()
+        serverObj.put("server", host)
+        if (port != null && port > 0) serverObj.put("server_port", port)
     }
 
     private fun migrateRoute(root: JSONObject, ctx: MigrationContext): Boolean {
@@ -850,79 +931,110 @@ object SingBoxConfigMigrator {
             }
         }
 
+        if (route.has("geoip")) {
+            route.remove("geoip")
+            modified = true
+        }
+        if (route.has("geosite")) {
+            route.remove("geosite")
+            modified = true
+        }
+
         for (i in 0 until rules.length()) {
             val rule = rules.optJSONObject(i) ?: continue
-
-            // 1. Remove v2ray "type": "field" artifact
-            if (rule.has("type") && rule.optString("type") == "field") {
-                rule.remove("type")
+            if (migrateRouteRule(rule, root, ctx)) {
                 modified = true
             }
+        }
 
-            // 2. Rewrite special outbounds (block -> reject, dns -> hijack-dns)
-            if (rule.has("outbound")) {
-                val ob = rule.optString("outbound")
-                if (ctx.blockTags.contains(ob)) {
-                    rule.remove("outbound")
-                    rule.put("action", "reject")
-                    modified = true
-                } else if (ctx.dnsTags.contains(ob)) {
-                    rule.remove("outbound")
-                    rule.put("action", "hijack-dns")
-                    modified = true
+        return modified
+    }
+
+    private fun migrateRouteRule(rule: JSONObject, root: JSONObject, ctx: MigrationContext): Boolean {
+        var modified = false
+
+        // 1. Remove v2ray "type": "field" artifact
+        if (rule.has("type") && rule.optString("type") == "field") {
+            rule.remove("type")
+            modified = true
+        }
+
+        // Recursively migrate nested logical rules
+        if (rule.optString("type") == "logical" && rule.has("rules")) {
+            val subRules = rule.optJSONArray("rules")
+            if (subRules != null) {
+                for (j in 0 until subRules.length()) {
+                    val sub = subRules.optJSONObject(j) ?: continue
+                    if (migrateRouteRule(sub, root, ctx)) {
+                        modified = true
+                    }
                 }
             }
+        }
 
-            // 3. Remove misplaced strategy / domain_strategy / address_strategy unless rule action is resolve
-            if (rule.optString("action") != "resolve") {
-                if (rule.has("strategy")) {
-                    val strat = rule.optString("strategy", "")
-                    rule.remove("strategy")
-                    if (strat.isNotEmpty()) promoteDnsStrategy(root, strat)
-                    modified = true
-                }
-                if (rule.has("domain_strategy")) {
-                    val strat = rule.optString("domain_strategy", "")
-                    rule.remove("domain_strategy")
-                    if (strat.isNotEmpty()) promoteDnsStrategy(root, strat)
-                    modified = true
-                }
-                if (rule.has("address_strategy")) {
-                    val strat = rule.optString("address_strategy", "")
-                    rule.remove("address_strategy")
-                    if (strat.isNotEmpty()) promoteDnsStrategy(root, strat)
-                    modified = true
-                }
-            }
-
-            // 4. Remove address_resolver
-            if (rule.has("address_resolver")) {
-                rule.remove("address_resolver")
+        // 2. Rewrite special outbounds (block -> reject, dns -> hijack-dns)
+        if (rule.has("outbound")) {
+            val ob = rule.optString("outbound")
+            if (ctx.blockTags.contains(ob)) {
+                rule.remove("outbound")
+                rule.put("action", "reject")
+                modified = true
+            } else if (ctx.dnsTags.contains(ob)) {
+                rule.remove("outbound")
+                rule.put("action", "hijack-dns")
                 modified = true
             }
+        }
 
-            // 5. Migrate legacy geosite / geoip in route rules
-            if (rule.has("geoip")) {
-                val g = rule.opt("geoip")
-                if (g == "private" || (g is JSONArray && g.length() == 1 && g.optString(0) == "private")) {
-                    rule.put("ip_is_private", true)
-                } else {
-                    rule.put("rule_set", convertGeoToRuleSet("geoip", g))
-                }
-                rule.remove("geoip")
+        // 3. Remove misplaced strategy / domain_strategy / address_strategy unless rule action is resolve
+        if (rule.optString("action") != "resolve") {
+            if (rule.has("strategy")) {
+                val strat = rule.optString("strategy", "")
+                rule.remove("strategy")
+                if (strat.isNotEmpty()) promoteDnsStrategy(root, strat)
                 modified = true
             }
-            if (rule.has("geosite")) {
-                rule.put("rule_set", convertGeoToRuleSet("geosite", rule.opt("geosite")))
-                rule.remove("geosite")
+            if (rule.has("domain_strategy")) {
+                val strat = rule.optString("domain_strategy", "")
+                rule.remove("domain_strategy")
+                if (strat.isNotEmpty()) promoteDnsStrategy(root, strat)
                 modified = true
             }
-            if (rule.has("source_geoip")) {
-                rule.put("rule_set", convertGeoToRuleSet("geoip", rule.opt("source_geoip")))
-                rule.put("rule_set_ipcidr_match_source", true)
-                rule.remove("source_geoip")
+            if (rule.has("address_strategy")) {
+                val strat = rule.optString("address_strategy", "")
+                rule.remove("address_strategy")
+                if (strat.isNotEmpty()) promoteDnsStrategy(root, strat)
                 modified = true
             }
+        }
+
+        // 4. Remove address_resolver
+        if (rule.has("address_resolver")) {
+            rule.remove("address_resolver")
+            modified = true
+        }
+
+        // 5. Migrate legacy geosite / geoip in route rules
+        if (rule.has("geoip")) {
+            val g = rule.opt("geoip")
+            if (g == "private" || (g is JSONArray && g.length() == 1 && g.optString(0) == "private")) {
+                rule.put("ip_is_private", true)
+            } else {
+                rule.put("rule_set", convertGeoToRuleSet("geoip", g))
+            }
+            rule.remove("geoip")
+            modified = true
+        }
+        if (rule.has("geosite")) {
+            rule.put("rule_set", convertGeoToRuleSet("geosite", rule.opt("geosite")))
+            rule.remove("geosite")
+            modified = true
+        }
+        if (rule.has("source_geoip")) {
+            rule.put("rule_set", convertGeoToRuleSet("geoip", rule.opt("source_geoip")))
+            rule.put("rule_set_ipcidr_match_source", true)
+            rule.remove("source_geoip")
+            modified = true
         }
 
         return modified
@@ -954,8 +1066,15 @@ object SingBoxConfigMigrator {
         val experimental = root.optJSONObject("experimental") ?: return false
         var modified = false
 
-        // 1. Migrate clash_api.cache_file
+        // 1. Migrate clash_api.cache_file and strip empty direct download detour
         val clashApi = experimental.optJSONObject("clash_api")
+        if (clashApi != null && clashApi.has("external_ui_download_detour")) {
+            val detour = clashApi.optString("external_ui_download_detour", "")
+            if (detour in findEmptyDirectOutboundTags(root)) {
+                clashApi.remove("external_ui_download_detour")
+                modified = true
+            }
+        }
         if (clashApi != null && clashApi.has("cache_file")) {
             val cacheFilePath = clashApi.optString("cache_file", "")
             val cacheId = clashApi.optString("cache_id", "")

@@ -801,4 +801,155 @@ class SingBoxConfigMigratorTest {
         assertEquals("bound-dns", bound.getString("tag"))
         assertEquals("direct-bound", bound.getString("detour"))
     }
+
+    @Test
+    fun testMigrateRcodeDnsServersAndRules() {
+        val legacyConfig = """
+            {
+              "dns": {
+                "servers": [
+                  {
+                    "tag": "remote",
+                    "address": "tls://[2606:4700:4700::1111]:853"
+                  },
+                  {
+                    "tag": "block-dns",
+                    "address": "rcode://refused"
+                  },
+                  "rcode://success"
+                ],
+                "rules": [
+                  {
+                    "domain": ["ads.example.com"],
+                    "server": "block-dns"
+                  },
+                  {
+                    "type": "logical",
+                    "mode": "and",
+                    "rules": [
+                      { "geosite": "category-ads" },
+                      { "query_type": ["AAAA"] }
+                    ],
+                    "server": "dns-2"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val migrated = SingBoxConfigMigrator.migrate(legacyConfig)
+        val root = JSONObject(migrated)
+        val dns = root.getJSONObject("dns")
+        val servers = dns.getJSONArray("servers")
+        assertEquals(1, servers.length())
+
+        val remote = servers.getJSONObject(0)
+        assertEquals("tls", remote.getString("type"))
+        assertEquals("2606:4700:4700::1111", remote.getString("server"))
+        assertEquals(853, remote.getInt("server_port"))
+
+        val rules = dns.getJSONArray("rules")
+        assertEquals(2, rules.length())
+
+        val rule0 = rules.getJSONObject(0)
+        assertFalse(rule0.has("server"))
+        assertEquals("predefined", rule0.getString("action"))
+        assertEquals("REFUSED", rule0.getString("rcode"))
+
+        val rule1 = rules.getJSONObject(1)
+        assertEquals("logical", rule1.getString("type"))
+        assertFalse(rule1.has("server"))
+        assertEquals("predefined", rule1.getString("action"))
+        assertEquals("NOERROR", rule1.getString("rcode"))
+        val sub0 = rule1.getJSONArray("rules").getJSONObject(0)
+        assertFalse(sub0.has("geosite"))
+        assertEquals("geosite-category-ads", sub0.getString("rule_set"))
+    }
+
+    @Test
+    fun testMigrateLogicalRouteRulesGeoSectionsTunGsoWireGuardPeersAndClashDetour() {
+        val legacyConfig = """
+            {
+              "inbounds": [
+                {
+                  "type": "tun",
+                  "tag": "tun-in",
+                  "address": ["172.19.0.1/30"],
+                  "gso": true
+                }
+              ],
+              "outbounds": [
+                {
+                  "type": "wireguard",
+                  "tag": "wg-peers",
+                  "address": ["10.0.0.2/32"],
+                  "private_key": "privkey",
+                  "peers": [
+                    {
+                      "address": "1.2.3.4",
+                      "port": 51820,
+                      "public_key": "pubkey"
+                    }
+                  ]
+                },
+                {
+                  "type": "direct",
+                  "tag": "direct"
+                }
+              ],
+              "route": {
+                "geoip": { "path": "geoip.db" },
+                "geosite": { "path": "geosite.db" },
+                "rules": [
+                  {
+                    "type": "logical",
+                    "mode": "and",
+                    "rules": [
+                      { "type": "field", "geosite": "cn" },
+                      { "geoip": "private" }
+                    ],
+                    "outbound": "direct"
+                  }
+                ]
+              },
+              "experimental": {
+                "clash_api": {
+                  "external_controller": "127.0.0.1:9090",
+                  "external_ui_download_detour": "direct"
+                }
+              }
+            }
+        """.trimIndent()
+
+        val migrated = SingBoxConfigMigrator.migrate(legacyConfig)
+        val root = JSONObject(migrated)
+
+        val tun = root.getJSONArray("inbounds").getJSONObject(0)
+        assertFalse(tun.has("gso"))
+
+        val outbounds = root.getJSONArray("outbounds")
+        assertEquals(1, outbounds.length())
+        assertEquals("direct", outbounds.getJSONObject(0).getString("tag"))
+
+        val endpoints = root.getJSONArray("endpoints")
+        assertEquals(1, endpoints.length())
+        val wg = endpoints.getJSONObject(0)
+        assertEquals("wireguard", wg.getString("type"))
+        assertEquals("wg-peers", wg.getString("tag"))
+        assertEquals(1, wg.getJSONArray("peers").length())
+
+        val route = root.getJSONObject("route")
+        assertFalse(route.has("geoip"))
+        assertFalse(route.has("geosite"))
+
+        val logical = route.getJSONArray("rules").getJSONObject(0)
+        assertEquals("logical", logical.getString("type"))
+        val subRules = logical.getJSONArray("rules")
+        assertFalse(subRules.getJSONObject(0).has("type"))
+        assertEquals("geosite-cn", subRules.getJSONObject(0).getString("rule_set"))
+        assertTrue(subRules.getJSONObject(1).getBoolean("ip_is_private"))
+
+        val clashApi = root.getJSONObject("experimental").getJSONObject("clash_api")
+        assertFalse(clashApi.has("external_ui_download_detour"))
+    }
 }
