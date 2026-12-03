@@ -30,51 +30,55 @@ object AppLogBuffer {
     private val captureStarted = AtomicBoolean(false)
     private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
-    private val noisyLogcatTags = setOf(
-        "Choreographer",
-        "ViewRootImpl",
-        "InsetsController",
-        "InsetsSourceConsumer",
-        "InputMethodManager",
-        "InputTransport",
-        "OpenGLRenderer",
-        "HWUI",
-        "RenderThread",
-        "Surface",
-        "BLASTBufferQueue",
-        "BufferQueueProducer",
-        "GraphicBuffer",
-        "Gralloc",
-        "mali",
-        "Adreno",
-        "libEGL",
-        "EGL_emulation",
-        "ProfileInstaller",
-        "CompatibilityChangeReporter",
-        "ImeTracker",
-        "VRI[",
+    private val allowedLogcatTagPrefixes = listOf(
+        "BoxService",
+        "VPNService",
+        "PlatformInterface",
+        "RoutingConfig",
+        "ByeDpi",
+        "proxy",
+        "Xray",
+        "ProfileImport",
+        "NewProfile",
+        "Dashboard",
+        "LocationDetector",
+        "FirstProfile",
+        "RuleSet",
+        "IpInfoProbe",
+        "Update",
+        "Hook",
+        "SingBox",
+        "sing-box",
+        "DefaultNetwork",
+        "CommandClient",
+        "GoLog",
+        "Go",
+        "AndroidRuntime",
+        "System.err",
+        "FATAL",
+        "Undercover",
     )
 
     fun d(tag: String, message: String) {
-        Log.d(tag, message)
+        Log.d("AppLogBuffer", "[$tag] $message")
         record(LogLevel.DEBUG, tag, message)
     }
 
     fun i(tag: String, message: String) {
-        Log.i(tag, message)
+        Log.i("AppLogBuffer", "[$tag] $message")
         record(LogLevel.INFO, tag, message)
     }
 
     fun w(tag: String, message: String) {
-        Log.w(tag, message)
+        Log.w("AppLogBuffer", "[$tag] $message")
         record(LogLevel.WARNING, tag, message)
     }
 
     fun e(tag: String, message: String, throwable: Throwable? = null) {
         if (throwable != null) {
-            Log.e(tag, message, throwable)
+            Log.e("AppLogBuffer", "[$tag] $message", throwable)
         } else {
-            Log.e(tag, message)
+            Log.e("AppLogBuffer", "[$tag] $message")
         }
         val full = if (throwable != null) "$message: ${throwable.message}" else message
         record(LogLevel.ERROR, tag, full)
@@ -140,9 +144,12 @@ object AppLogBuffer {
         val tag = match.groupValues[3].trim()
         val msg = match.groupValues[4]
 
-        if (noisyLogcatTags.any { tag.startsWith(it) }) return null
         // Skip our own direct Log.* calls that were already recorded via record()
         if (tag == "AppLogBuffer") return null
+
+        val isErrorLevel = levelChar == "E" || levelChar == "F" || levelChar == "A"
+        val isAllowedTag = allowedLogcatTagPrefixes.any { tag.startsWith(it, ignoreCase = true) }
+        if (!isErrorLevel && !isAllowedTag) return null
 
         val level = when (levelChar) {
             "E", "F", "A" -> LogLevel.ERROR

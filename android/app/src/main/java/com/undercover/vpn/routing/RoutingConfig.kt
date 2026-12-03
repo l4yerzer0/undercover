@@ -24,6 +24,7 @@ object RoutingConfig {
     private const val BYEDPI_ADDRESS = "127.0.0.1"
     const val TAG_SECONDARY_OUT = "proxy-secondary"
     const val TAG_SECONDARY_DNS = "cloudflare-doh-secondary"
+    const val UNKNOWN_TCP_OWNER_PACKAGE = "__undercover_unknown_tcp__"
 
     val RU_DOMAINS_PRESET = listOf(
         "ru",
@@ -251,12 +252,22 @@ object RoutingConfig {
             // via tun.exclude_package -> VpnService.addDisallowedApplication. This hides the VPN
             // transport flag and prevents leaks.
             var excludePackageApplied = false
+            val tunAddressCidrs = mutableListOf<String>()
             if (effectiveDirectApps.isNotEmpty()) {
                 val inbounds = config.optJSONArray("inbounds")
                 if (inbounds != null) {
                     for (i in 0 until inbounds.length()) {
                         val inb = inbounds.optJSONObject(i) ?: continue
                         if (inb.optString("type") == "tun") {
+                            val addrVal = inb.opt("address")
+                            if (addrVal is JSONArray) {
+                                for (k in 0 until addrVal.length()) {
+                                    val c = addrVal.optString(k)
+                                    if (c.isNotBlank()) tunAddressCidrs.add(c)
+                                }
+                            } else if (addrVal is String && addrVal.isNotBlank()) {
+                                tunAddressCidrs.add(addrVal)
+                            }
                             val inc = inb.optJSONArray("include_package")
                             if (inc == null || inc.length() == 0) {
                                 val existingExc = inb.optJSONArray("exclude_package")
@@ -424,13 +435,25 @@ object RoutingConfig {
             if (effectiveDirectApps.isNotEmpty()) {
                 if (excludePackageApplied) {
                     // Apps already excluded from TUN via VpnService.addDisallowedApplication
-                    // should never send traffic into TUN; reject forced SO_BINDTODEVICE probes.
+                    // should never send traffic into TUN; reject forced SO_BINDTODEVICE probes,
+                    // including TCP sockets whose UID could not be resolved (INVALID_UID) and
+                    // packets originating from non-TUN source IPs.
+                    val rejectPackages = effectiveDirectApps + UNKNOWN_TCP_OWNER_PACKAGE
                     generated.add(
                         0,
                         JSONObject()
-                            .put("package_name", JSONArray(effectiveDirectApps))
+                            .put("package_name", JSONArray(rejectPackages))
                             .put("action", "reject"),
                     )
+                    if (tunAddressCidrs.isNotEmpty()) {
+                        generated.add(
+                            0,
+                            JSONObject()
+                                .put("source_ip_cidr", JSONArray(tunAddressCidrs))
+                                .put("invert", true)
+                                .put("action", "reject"),
+                        )
+                    }
                 } else {
                     generated += JSONObject()
                         .put("package_name", JSONArray(effectiveDirectApps))
@@ -486,12 +509,13 @@ object RoutingConfig {
             route.optJSONArray("rules")?.let { rules ->
                 removeMatching(rules) { rule ->
                     val outbound = rule.optString("outbound")
-                    val hasTarget = rule.has("package_name") || rule.has("domain_suffix") || rule.has("rule_set")
+                    val hasTarget = rule.has("package_name") || rule.has("domain_suffix") || rule.has("rule_set") || rule.has("source_ip_cidr")
                     if (!hasTarget) return@removeMatching false
                     val isOurRoute = isGeneratedOutbound(outbound)
                     val isOurReject = rule.optString("action") == "reject" && (
                         (rule.optString("network") == "udp" && rule.optInt("port") == 443) ||
-                            (rule.has("package_name") && rule.length() == 2)
+                            (rule.has("package_name") && rule.length() == 2) ||
+                            (rule.has("source_ip_cidr") && rule.optBoolean("invert", false) && rule.length() == 3)
                         )
                     isOurRoute || isOurReject
                 }

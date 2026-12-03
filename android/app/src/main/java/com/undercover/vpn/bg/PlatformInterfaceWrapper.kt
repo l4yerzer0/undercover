@@ -72,6 +72,15 @@ interface PlatformInterfaceWrapper : PlatformInterface {
                     "PlatformInterface",
                     "findConnectionOwner: INVALID_UID for proto=$ipProtocol $sourceAddress:$sourcePort -> $destinationAddress:$destinationPort",
                 )
+                if (ipProtocol == OsConstants.IPPROTO_TCP) {
+                    val unknownOwner = ConnectionOwner()
+                    unknownOwner.userId = -1
+                    unknownOwner.userName = com.undercover.vpn.routing.RoutingConfig.UNKNOWN_TCP_OWNER_PACKAGE
+                    unknownOwner.setAndroidPackageNames(
+                        StringArray(listOf(com.undercover.vpn.routing.RoutingConfig.UNKNOWN_TCP_OWNER_PACKAGE).iterator()),
+                    )
+                    return unknownOwner
+                }
                 error("android: connection owner not found")
             }
             val packages = Application.packageManager.getPackagesForUid(uid)

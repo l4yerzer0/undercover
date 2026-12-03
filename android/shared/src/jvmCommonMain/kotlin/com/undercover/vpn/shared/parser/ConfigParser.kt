@@ -530,6 +530,7 @@ object ConfigParser {
             "interface_name" to "tun0",
             "mtu" to 1500,
             "auto_route" to true,
+            "strict_route" to true,
             "auto_redirect" to false,
             "stack" to "gvisor",
             "address" to listOf("172.19.0.1/30")
