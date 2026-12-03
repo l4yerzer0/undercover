@@ -159,15 +159,26 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
 
             try {
+                com.undercover.vpn.utils.AppLogBuffer.i(
+                    TAG,
+                    "Starting core with profile '${profile.name}' (node=${userProfile.primaryNodeTag ?: "default"})",
+                )
+                val finalConfig = applyRouting(profile, content, userProfile)
+                com.undercover.vpn.utils.AppLogBuffer.i(
+                    TAG,
+                    "Config ready (byeDpiPort=${ByeDpiManager.port}, xrayRunning=${XrayManager.isRunning})",
+                )
                 commandServer.startOrReloadService(
-                    applyRouting(profile, content, userProfile),
+                    finalConfig,
                     OverrideOptions().apply {
                         autoRedirect = Settings.autoRedirect
                     },
                 )
+                com.undercover.vpn.utils.AppLogBuffer.i(TAG, "Core startOrReloadService completed")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                com.undercover.vpn.utils.AppLogBuffer.e(TAG, "startOrReloadService failed", e)
                 if (status.value == Status.Starting) {
                     stopAndAlert(Alert.CreateService, e.message)
                 }
@@ -408,6 +419,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     @OptIn(DelicateCoroutinesApi::class)
     private fun stopService() {
         if (status.value != Status.Started && status.value != Status.Starting) return
+        com.undercover.vpn.utils.AppLogBuffer.i(TAG, "Stopping VPN service (status=${status.value})")
         status.value = Status.Stopping
         startJob?.cancel()
         startJob = null
@@ -469,6 +481,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     }
 
     private suspend fun stopAndAlert(type: Alert, message: String? = null) {
+        com.undercover.vpn.utils.AppLogBuffer.e(TAG, "Service alert [$type]: ${message.orEmpty()}")
         Settings.startedByUser = false
         val pfd = fileDescriptor
         if (pfd != null) {
@@ -498,6 +511,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     @Suppress("SameReturnValue")
     internal fun onStartCommand(): Int {
         if (status.value != Status.Stopped) return Service.START_NOT_STICKY
+        com.undercover.vpn.utils.AppLogBuffer.startCapture()
+        com.undercover.vpn.utils.AppLogBuffer.i(TAG, "onStartCommand: starting VPN service")
         status.value = Status.Starting
 
         if (!receiverRegistered) {
@@ -599,7 +614,9 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     }
 
     override fun writeDebugMessage(message: String?) {
-        Log.d("sing-box", message!!)
+        if (!message.isNullOrBlank()) {
+            com.undercover.vpn.utils.AppLogBuffer.d("sing-box", message)
+        }
     }
 
     override fun connectSSHAgent(): Int = -1

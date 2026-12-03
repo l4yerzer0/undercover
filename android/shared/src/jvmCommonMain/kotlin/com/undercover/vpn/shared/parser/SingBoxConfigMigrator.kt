@@ -92,6 +92,14 @@ object SingBoxConfigMigrator {
                 ctx.modified = true
             }
 
+            // 6. Ensure log is not disabled so core diagnostics remain visible in the app log viewer
+            root.optJSONObject("log")?.let { logObj ->
+                if (logObj.optBoolean("disabled", false)) {
+                    logObj.remove("disabled")
+                    ctx.modified = true
+                }
+            }
+
             if (ctx.modified) root.toString(2) else jsonString
         } catch (_: Exception) {
             jsonString

@@ -35,6 +35,34 @@ class LogViewModel :
     private val serviceStatusFlow = MutableStateFlow(Status.Stopped)
 
     init {
+        com.undercover.vpn.utils.AppLogBuffer.startCapture()
+        val initialAppLogs = com.undercover.vpn.utils.AppLogBuffer.snapshot()
+        if (initialAppLogs.isNotEmpty()) {
+            appendProcessedLogs(
+                initialAppLogs.map { entryData ->
+                    ProcessedLogEntry(
+                        id = logIdGenerator.incrementAndGet(),
+                        entry = entryData,
+                        annotatedString = AnsiColorUtils.ansiToAnnotatedString(entryData.message),
+                    )
+                },
+            )
+        }
+
+        viewModelScope.launch {
+            com.undercover.vpn.utils.AppLogBuffer.liveEntries.collect { entryData ->
+                appendProcessedLogs(
+                    listOf(
+                        ProcessedLogEntry(
+                            id = logIdGenerator.incrementAndGet(),
+                            entry = entryData,
+                            annotatedString = AnsiColorUtils.ansiToAnnotatedString(entryData.message),
+                        ),
+                    ),
+                )
+            }
+        }
+
         viewModelScope.launch {
             combine(
                 AppLifecycleObserver.isForeground,
@@ -44,7 +72,7 @@ class LogViewModel :
             ) { foreground, remoteServer, remoteConnected, status ->
                 SessionTarget(
                     connect = foreground &&
-                        if (remoteServer != null) remoteConnected else status == Status.Started,
+                        if (remoteServer != null) remoteConnected else (status == Status.Started || status == Status.Starting),
                     remoteServerId = remoteServer?.id,
                 )
             }.distinctUntilChanged().collect { target ->
@@ -103,6 +131,7 @@ class LogViewModel :
 
     override fun clearLogs() {
         viewModelScope.launch(Dispatchers.Main) {
+            com.undercover.vpn.utils.AppLogBuffer.clear()
             allLogs.clear()
             bufferedLogs.clear()
             _uiState.update { it.copy(isPaused = false) }
@@ -112,6 +141,7 @@ class LogViewModel :
 
     override fun requestClearLogs() {
         viewModelScope.launch {
+            com.undercover.vpn.utils.AppLogBuffer.clear()
             val sent =
                 withContext(Dispatchers.IO) {
                     runCatching {
@@ -127,7 +157,11 @@ class LogViewModel :
     }
 
     override fun appendLogs(message: List<LogEntry>) {
-        val processedLogs = message.map { processLogEntry(it) }
+        appendProcessedLogs(message.map { processLogEntry(it) })
+    }
+
+    private fun appendProcessedLogs(processedLogs: List<ProcessedLogEntry>) {
+        if (processedLogs.isEmpty()) return
         viewModelScope.launch(Dispatchers.Main) {
             if (_uiState.value.isPaused) {
                 bufferedLogs.addAll(processedLogs)
