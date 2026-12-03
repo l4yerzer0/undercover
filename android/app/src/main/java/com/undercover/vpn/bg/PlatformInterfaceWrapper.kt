@@ -67,7 +67,13 @@ interface PlatformInterfaceWrapper : PlatformInterface {
                     InetSocketAddress(sourceAddress, sourcePort),
                     InetSocketAddress(destinationAddress, destinationPort),
                 )
-            if (uid == Process.INVALID_UID) error("android: connection owner not found")
+            if (uid == Process.INVALID_UID) {
+                com.undercover.vpn.utils.AppLogBuffer.w(
+                    "PlatformInterface",
+                    "findConnectionOwner: INVALID_UID for proto=$ipProtocol $sourceAddress:$sourcePort -> $destinationAddress:$destinationPort",
+                )
+                error("android: connection owner not found")
+            }
             val packages = Application.packageManager.getPackagesForUid(uid)
             val owner = ConnectionOwner()
             owner.userId = uid

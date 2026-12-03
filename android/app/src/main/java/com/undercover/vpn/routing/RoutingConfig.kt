@@ -250,6 +250,7 @@ object RoutingConfig {
             // Route direct apps completely outside the VPN interface at Android kernel level
             // via tun.exclude_package -> VpnService.addDisallowedApplication. This hides the VPN
             // transport flag and prevents leaks.
+            var excludePackageApplied = false
             if (effectiveDirectApps.isNotEmpty()) {
                 val inbounds = config.optJSONArray("inbounds")
                 if (inbounds != null) {
@@ -272,6 +273,7 @@ object RoutingConfig {
                                     }
                                 }
                                 inb.put("exclude_package", JSONArray(excList))
+                                excludePackageApplied = true
                             }
                             break
                         }
@@ -419,6 +421,23 @@ object RoutingConfig {
             }
 
             // 3. Direct rules
+            if (effectiveDirectApps.isNotEmpty()) {
+                if (excludePackageApplied) {
+                    // Apps already excluded from TUN via VpnService.addDisallowedApplication
+                    // should never send traffic into TUN; reject forced SO_BINDTODEVICE probes.
+                    generated.add(
+                        0,
+                        JSONObject()
+                            .put("package_name", JSONArray(effectiveDirectApps))
+                            .put("action", "reject"),
+                    )
+                } else {
+                    generated += JSONObject()
+                        .put("package_name", JSONArray(effectiveDirectApps))
+                        .put("action", "route")
+                        .put("outbound", RoutingSection.DIRECT.outboundTag)
+                }
+            }
             if (directRuleSetTags.isNotEmpty()) {
                 generated += JSONObject()
                     .put("rule_set", JSONArray(directRuleSetTags.distinct()))
@@ -428,12 +447,6 @@ object RoutingConfig {
             if (directDomains.isNotEmpty()) {
                 generated += JSONObject()
                     .put("domain_suffix", JSONArray(directDomains.distinct()))
-                    .put("action", "route")
-                    .put("outbound", RoutingSection.DIRECT.outboundTag)
-            }
-            if (effectiveDirectApps.isNotEmpty()) {
-                generated += JSONObject()
-                    .put("package_name", JSONArray(effectiveDirectApps))
                     .put("action", "route")
                     .put("outbound", RoutingSection.DIRECT.outboundTag)
             }
@@ -476,9 +489,10 @@ object RoutingConfig {
                     val hasTarget = rule.has("package_name") || rule.has("domain_suffix") || rule.has("rule_set")
                     if (!hasTarget) return@removeMatching false
                     val isOurRoute = isGeneratedOutbound(outbound)
-                    val isOurReject = rule.optString("action") == "reject" &&
-                        rule.optString("network") == "udp" &&
-                        rule.optInt("port") == 443
+                    val isOurReject = rule.optString("action") == "reject" && (
+                        (rule.optString("network") == "udp" && rule.optInt("port") == 443) ||
+                            (rule.has("package_name") && rule.length() == 2)
+                        )
                     isOurRoute || isOurReject
                 }
             }
