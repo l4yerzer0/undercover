@@ -42,6 +42,7 @@ import com.undercover.vpn.vendor.Vendor
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -103,6 +104,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     }
 
     private var lastProfileName = ""
+    private var startJob: kotlinx.coroutines.Job? = null
     private var healthCheckJob: kotlinx.coroutines.Job? = null
 
     private suspend fun startService() {
@@ -152,6 +154,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
             DefaultNetworkMonitor.start()
 
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive || status.value != Status.Starting) {
+                return
+            }
+
             try {
                 commandServer.startOrReloadService(
                     applyRouting(profile, content, userProfile),
@@ -159,8 +165,16 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                         autoRedirect = Settings.autoRedirect
                     },
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                stopAndAlert(Alert.CreateService, e.message)
+                if (status.value == Status.Starting) {
+                    stopAndAlert(Alert.CreateService, e.message)
+                }
+                return
+            }
+
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive || status.value != Status.Starting) {
                 return
             }
 
@@ -185,8 +199,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             if (Settings.byeDpiEnabled) {
                 launchByeDpiHealthCheck()
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Cancelled by user stopService()
         } catch (e: Exception) {
-            stopAndAlert(Alert.StartService, e.message)
+            if (status.value == Status.Starting) {
+                stopAndAlert(Alert.StartService, e.message)
+            }
             return
         }
     }
@@ -389,24 +407,25 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     @OptIn(DelicateCoroutinesApi::class)
     private fun stopService() {
-        if (status.value != Status.Started) return
+        if (status.value != Status.Started && status.value != Status.Starting) return
         status.value = Status.Stopping
+        startJob?.cancel()
+        startJob = null
         if (receiverRegistered) {
-            service.unregisterReceiver(receiver)
+            runCatching { service.unregisterReceiver(receiver) }
             receiverRegistered = false
         }
         notification.close()
         GlobalScope.launch(Dispatchers.IO) {
             val pfd = fileDescriptor
             if (pfd != null) {
-                pfd.close()
+                runCatching { pfd.close() }
                 fileDescriptor = null
             }
-            DefaultNetworkMonitor.stop()
+            runCatching { DefaultNetworkMonitor.stop() }
             closeService()
-            commandServer.apply {
-                close()
-//                Seq.destroyRef(refnum)
+            if (::commandServer.isInitialized) {
+                runCatching { commandServer.close() }
             }
             Settings.startedByUser = false
             withContext(Dispatchers.Main) {
@@ -424,10 +443,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         runBlocking {
             ByeDpiManager.stop()
         }
-        runCatching {
-            commandServer.closeService()
-        }.onFailure {
-            commandServer.setError("android: close service: ${it.message}")
+        if (::commandServer.isInitialized) {
+            runCatching {
+                commandServer.closeService()
+            }.onFailure {
+                runCatching { commandServer.setError("android: close service: ${it.message}") }
+            }
         }
     }
 
@@ -494,12 +515,19 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             receiverRegistered = true
         }
 
-        GlobalScope.launch(Dispatchers.IO) {
+        startJob = GlobalScope.launch(Dispatchers.IO) {
             Settings.startedByUser = true
             try {
                 startCommandServer()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                return@launch
             } catch (e: Exception) {
-                stopAndAlert(Alert.StartCommandServer, e.message)
+                if (status.value == Status.Starting) {
+                    stopAndAlert(Alert.StartCommandServer, e.message)
+                }
+                return@launch
+            }
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive || status.value != Status.Starting) {
                 return@launch
             }
             startService()

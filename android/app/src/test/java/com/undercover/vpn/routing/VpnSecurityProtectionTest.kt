@@ -81,6 +81,13 @@ class VpnSecurityProtectionTest {
                 put(JSONObject().apply {
                     put("type", "tun")
                     put("tag", "tun-in")
+                    put("platform", JSONObject().apply {
+                        put("http_proxy", JSONObject().apply {
+                            put("enabled", true)
+                            put("server", "127.0.0.1")
+                            put("server_port", 2412)
+                        })
+                    })
                 })
                 put(JSONObject().apply {
                     put("type", "mixed")
@@ -98,13 +105,29 @@ class VpnSecurityProtectionTest {
                     put("port", 8080)
                 })
             })
+            put("experimental", JSONObject().apply {
+                put("clash_api", JSONObject().apply {
+                    put("default_mode", "rule")
+                    put("external_controller", "127.0.0.1:9090")
+                    put("external_ui", "yacd")
+                    put("external_ui_download_url", "https://example.com/yacd.zip")
+                })
+            })
         }
 
         RoutingConfig.stripExposedInbounds(config)
 
         val inbounds = config.getJSONArray("inbounds")
         assertEquals(1, inbounds.length())
-        assertEquals("tun", inbounds.getJSONObject(0).getString("type"))
+        val tun = inbounds.getJSONObject(0)
+        assertEquals("tun", tun.getString("type"))
+        assertFalse(tun.has("platform"))
+
+        val clashApi = config.getJSONObject("experimental").getJSONObject("clash_api")
+        assertEquals("rule", clashApi.getString("default_mode"))
+        assertFalse(clashApi.has("external_controller"))
+        assertFalse(clashApi.has("external_ui"))
+        assertFalse(clashApi.has("external_ui_download_url"))
     }
 
     @Test

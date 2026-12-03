@@ -522,6 +522,24 @@ object RoutingConfig {
                 val type = inb.optString("type")
                 type != "tun"
             }
+            for (i in 0 until inbounds.length()) {
+                val inb = inbounds.optJSONObject(i) ?: continue
+                if (inb.optString("type") == "tun") {
+                    val platform = inb.optJSONObject("platform")
+                    if (platform != null && platform.has("http_proxy")) {
+                        platform.remove("http_proxy")
+                        if (platform.length() == 0) {
+                            inb.remove("platform")
+                        }
+                    }
+                }
+            }
+        }
+        config.optJSONObject("experimental")?.optJSONObject("clash_api")?.let { clashApi ->
+            clashApi.remove("external_controller")
+            clashApi.remove("external_ui")
+            clashApi.remove("external_ui_download_url")
+            clashApi.remove("external_ui_download_detour")
         }
     }
 

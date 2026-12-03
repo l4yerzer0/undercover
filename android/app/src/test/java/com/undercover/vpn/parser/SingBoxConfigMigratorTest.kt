@@ -952,4 +952,53 @@ class SingBoxConfigMigratorTest {
         val clashApi = root.getJSONObject("experimental").getJSONObject("clash_api")
         assertFalse(clashApi.has("external_ui_download_detour"))
     }
+
+    @Test
+    fun testDefaultDomainResolverSwitchesFromDirectTcpToRealLocal() {
+        val legacyConfig = """
+            {
+              "dns": {
+                "servers": [
+                  {
+                    "tag": "local",
+                    "detour": "direct",
+                    "address": "tcp://1.1.1.1"
+                  }
+                ],
+                "rules": [
+                  {
+                    "server": "local",
+                    "outbound": "any"
+                  }
+                ]
+              },
+              "outbounds": [
+                {
+                  "tag": "direct",
+                  "type": "direct"
+                }
+              ],
+              "route": {
+                "rules": []
+              }
+            }
+        """.trimIndent()
+
+        val migrated = SingBoxConfigMigrator.migrate(legacyConfig)
+        val root = JSONObject(migrated)
+
+        val ddr = root.getJSONObject("route").getJSONObject("default_domain_resolver")
+        assertEquals("local-dns", ddr.getString("server"))
+
+        val servers = root.getJSONObject("dns").getJSONArray("servers")
+        var hasSystemLocal = false
+        for (i in 0 until servers.length()) {
+            val s = servers.getJSONObject(i)
+            if (s.optString("tag") == "local-dns") {
+                hasSystemLocal = true
+                assertEquals("local", s.getString("type"))
+            }
+        }
+        assertTrue("local-dns DNS server must be added", hasSystemLocal)
+    }
 }

@@ -630,44 +630,79 @@ object SingBoxConfigMigrator {
         }
 
         // 7. Auto-fix ConfigParser-generated profiles where cloudflare-doh (1.1.1.1) has no detour
-        // (direct 1.1.1.1:443 is blocked/throttled by TSPU in Russia) and is used as default_domain_resolver.
+        // (direct 1.1.1.1:443 is blocked/throttled by TSPU in Russia) and is used as default_domain_resolver,
+        // and ensure default_domain_resolver does not point to an un-detoured remote TCP/TLS/HTTPS server (e.g. tcp://1.1.1.1).
         val route = root.optJSONObject("route")
         val routeFinal = route?.optString("final", "") ?: ""
-        if (route != null && routeFinal.isNotEmpty() && routeFinal != "direct" && routeFinal != "direct-out") {
-            var dohWithoutDetour: JSONObject? = null
-            var hasLocalDns = false
-            var localDnsTag = "local-dns"
+        if (route != null) {
+            var hasRealLocalDns = false
+            var realLocalDnsTag = "local-dns"
+            val usedTags = mutableSetOf<String>()
+            val serverByTag = mutableMapOf<String, JSONObject>()
+
             for (i in 0 until orderedServers.length()) {
                 val s = orderedServers.optJSONObject(i) ?: continue
                 val sTag = s.optString("tag", "")
                 val sType = s.optString("type", "")
-                if (sType == "local") {
-                    hasLocalDns = true
-                    if (sTag.isNotEmpty()) localDnsTag = sTag
+                if (sTag.isNotEmpty()) {
+                    usedTags.add(sTag)
+                    serverByTag[sTag] = s
                 }
-                if (sTag == "cloudflare-doh" && sType == "https" && !s.has("detour")) {
-                    dohWithoutDetour = s
+                if (sType == "local") {
+                    hasRealLocalDns = true
+                    if (sTag.isNotEmpty()) realLocalDnsTag = sTag
                 }
             }
-            if (dohWithoutDetour != null) {
-                dohWithoutDetour.put("detour", routeFinal)
-                if (!hasLocalDns) {
+            if (!hasRealLocalDns && realLocalDnsTag in usedTags) {
+                realLocalDnsTag = "system-local"
+            }
+
+            if (routeFinal.isNotEmpty() && routeFinal != "direct" && routeFinal != "direct-out") {
+                val dohWithoutDetour = serverByTag["cloudflare-doh"]?.takeIf {
+                    it.optString("type") == "https" && !it.has("detour")
+                }
+                if (dohWithoutDetour != null) {
+                    dohWithoutDetour.put("detour", routeFinal)
+                    if (!hasRealLocalDns) {
+                        orderedServers.put(
+                            JSONObject().apply {
+                                put("tag", realLocalDnsTag)
+                                put("type", "local")
+                            },
+                        )
+                        hasRealLocalDns = true
+                    }
+                    val ddr = route.opt("default_domain_resolver")
+                    val ddrServer = when (ddr) {
+                        is String -> ddr
+                        is JSONObject -> ddr.optString("server", "")
+                        else -> ""
+                    }
+                    if (ddrServer == "cloudflare-doh" || ddrServer.isEmpty()) {
+                        route.put("default_domain_resolver", JSONObject().put("server", realLocalDnsTag))
+                    }
+                    modified = true
+                }
+            }
+
+            val ddr = route.opt("default_domain_resolver")
+            val ddrServer = when (ddr) {
+                is String -> ddr
+                is JSONObject -> ddr.optString("server", "")
+                else -> ""
+            }
+            val ddrObj = serverByTag[ddrServer]
+            if (ddrObj != null && ddrObj.optString("type") !in setOf("local", "dhcp") && !ddrObj.has("detour")) {
+                if (!hasRealLocalDns) {
                     orderedServers.put(
                         JSONObject().apply {
-                            put("tag", localDnsTag)
+                            put("tag", realLocalDnsTag)
                             put("type", "local")
                         },
                     )
+                    hasRealLocalDns = true
                 }
-                val ddr = route.opt("default_domain_resolver")
-                val ddrServer = when (ddr) {
-                    is String -> ddr
-                    is JSONObject -> ddr.optString("server", "")
-                    else -> ""
-                }
-                if (ddrServer == "cloudflare-doh" || ddrServer.isEmpty()) {
-                    route.put("default_domain_resolver", JSONObject().put("server", localDnsTag))
-                }
+                route.put("default_domain_resolver", JSONObject().put("server", realLocalDnsTag))
                 modified = true
             }
         }
