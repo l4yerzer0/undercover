@@ -245,7 +245,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
         val resolvedChannels = mutableListOf<RoutingConfig.ResolvedChannel>()
         val xrayEndpoints = mutableListOf<Pair<Int, Pair<String?, String?>>>()
-        xrayEndpoints.add(0 to (profile.typed.path to userProfile.primaryNodeTag))
+        val effectivePrimaryNodeTag = userProfile.primaryNodeTag
+            ?: com.undercover.vpn.shared.parser.SubscriptionNodesHelper
+                .extractNodesInfo(migrated, profile.typed.path)
+                .selectedNodeTag
+            ?: "proxy"
+        xrayEndpoints.add(0 to (profile.typed.path to effectivePrimaryNodeTag))
 
         if (Settings.isProMode) {
             userProfile.channels.forEachIndexed { idx, ch ->
@@ -273,10 +278,10 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
         }
 
-        val primaryUsesXray = com.undercover.vpn.shared.parser.SubscriptionNodesHelper.loadXrayConfigForNode(
-            profile.typed.path,
-            userProfile.primaryNodeTag ?: "proxy",
-        ) != null
+        val primaryXrayMap = com.undercover.vpn.shared.parser.SubscriptionNodesHelper.loadXrayMap(profile.typed.path)
+        val primaryUsesXray = primaryXrayMap[effectivePrimaryNodeTag] != null ||
+            primaryXrayMap["proxy"] != null ||
+            (primaryXrayMap.isNotEmpty() && hasLocalSocksOutbound(migrated))
         val anyXray = primaryUsesXray || resolvedChannels.any { it.usesXray }
 
         val xrayAuth = if (anyXray) {
@@ -318,6 +323,22 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
 
         return generated
+    }
+
+    private fun hasLocalSocksOutbound(configJson: String): Boolean {
+        return runCatching {
+            val outbounds = org.json.JSONObject(configJson).optJSONArray("outbounds") ?: return false
+            for (i in 0 until outbounds.length()) {
+                val ob = outbounds.optJSONObject(i) ?: continue
+                if (ob.optString("type") == "socks" &&
+                    ob.optString("tag") != "byedpi-out" &&
+                    (ob.optString("server") == "127.0.0.1" || ob.optString("server") == "localhost")
+                ) {
+                    return true
+                }
+            }
+            false
+        }.getOrDefault(false)
     }
 
     override fun serviceStop() {

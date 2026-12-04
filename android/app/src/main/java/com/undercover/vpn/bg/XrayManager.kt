@@ -123,7 +123,11 @@ object XrayManager {
             val (configPath, nodeTag) = pathAndTag
             if (configPath == null) continue
             val map = SubscriptionNodesHelper.loadXrayMap(configPath)
-            val xray = if (nodeTag != null) map[nodeTag] ?: map["proxy"] else map.values.firstOrNull()
+            val xray = if (nodeTag != null) {
+                map[nodeTag] ?: map["proxy"] ?: map.values.firstOrNull()
+            } else {
+                map.values.firstOrNull()
+            }
             if (!xray.isNullOrBlank()) {
                 indexedXray.add(slotIndex to xray)
             }
@@ -174,7 +178,17 @@ object XrayManager {
             Thread({
                 try {
                     proc.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach { line -> Log.d(TAG, line) }
+                        lines.forEach { line ->
+                            if (line.contains("[Error]", ignoreCase = true) ||
+                                line.contains("[Warning]", ignoreCase = true) ||
+                                line.contains("failed", ignoreCase = true) ||
+                                line.contains("rejected", ignoreCase = true)
+                            ) {
+                                Log.w(TAG, line)
+                            } else {
+                                Log.d(TAG, line)
+                            }
+                        }
                     }
                 } catch (_: Exception) {
                 }
