@@ -59,6 +59,26 @@ object AppLogBuffer {
         "Undercover",
     )
 
+    // OEM / GPU / UI framework tags that emit benign E-level noise (e.g. ColorOS/Realme OplusBracketLog, OpenGLRenderer)
+    private val ignoredLogcatTagPrefixes = listOf(
+        "Oplus",
+        "Color",
+        "OpenGLRenderer",
+        "libEGL",
+        "Adreno",
+        "Mali",
+        "Surface",
+        "BLASTBufferQueue",
+        "ViewRootImpl",
+        "HWUI",
+        "Choreographer",
+        "InputTransport",
+        "ImeTracker",
+        "InsetsController",
+        "gralloc",
+        "GraphicBuffer",
+    )
+
     fun d(tag: String, message: String) {
         Log.d("AppLogBuffer", "[$tag] $message")
         record(LogLevel.DEBUG, tag, message)
@@ -135,7 +155,7 @@ object AppLogBuffer {
         }
     }
 
-    private fun parseLogcatLine(raw: String): LogEntryData? {
+    internal fun parseLogcatLine(raw: String): LogEntryData? {
         if (raw.startsWith("---------")) return null
         // Format: "12-03 15:16:14.123 I/Tag(1234): message"
         val match = LOGCAT_REGEX.matchEntire(raw) ?: return null
@@ -147,8 +167,13 @@ object AppLogBuffer {
         // Skip our own direct Log.* calls that were already recorded via record()
         if (tag == "AppLogBuffer") return null
 
-        val isErrorLevel = levelChar == "E" || levelChar == "F" || levelChar == "A"
+        val isFatalLevel = levelChar == "F" || levelChar == "A"
+        val isErrorLevel = levelChar == "E" || isFatalLevel
         val isAllowedTag = allowedLogcatTagPrefixes.any { tag.startsWith(it, ignoreCase = true) }
+        val isIgnoredNoiseTag = !isFatalLevel &&
+            !isAllowedTag &&
+            ignoredLogcatTagPrefixes.any { tag.startsWith(it, ignoreCase = true) }
+        if (isIgnoredNoiseTag) return null
         if (!isErrorLevel && !isAllowedTag) return null
 
         val level = when (levelChar) {

@@ -53,7 +53,12 @@ object ByeDpiRuntimeState {
         val discordOk = result.discordPassed
 
         val fallbackNeeded = !ytOk || !discordOk
-        Log.i(TAG, "health check result: YT=$ytOk, Discord=$discordOk (score=${result.score}, elapsed=${result.elapsedMs}ms)")
+        val details = buildList {
+            result.ytError?.let { add("ytErr=$it") }
+            result.discordError?.let { add("discordErr=$it") }
+        }.joinToString(", ")
+        val suffix = if (details.isNotEmpty()) " [$details]" else ""
+        Log.i(TAG, "health check result: YT=$ytOk, Discord=$discordOk (score=${result.score}, elapsed=${result.elapsedMs}ms)$suffix")
 
         if (!ytOk) {
             Log.w(TAG, "ISP blocks ByeDPI for YouTube -> engaging VPN fallback")

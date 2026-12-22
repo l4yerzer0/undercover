@@ -36,6 +36,8 @@ object ByeDpiProbe {
         val ytMediaDownload: Boolean = false,
         val discordClientHello: Boolean = false,
         val elapsedMs: Long = 0L,
+        val ytError: String? = null,
+        val discordError: String? = null,
     ) {
         val ytPassed: Boolean get() = ytClientHello && ytMediaDownload
         val discordPassed: Boolean get() = discordClientHello
@@ -63,7 +65,7 @@ object ByeDpiProbe {
         val start = System.currentTimeMillis()
 
         // 1. YouTube ClientHello probe (Realistic TLS 1.3 ~1.8 KB with ML-KEM)
-        val ytHello = testRealisticTlsClientHello(
+        val (ytHello, ytHelloErr) = testRealisticTlsClientHelloDetailed(
             proxyPort = proxyPort,
             targetHost = YOUTUBE_HOST,
             timeoutMs = 2500,
@@ -77,11 +79,12 @@ object ByeDpiProbe {
                 ytMediaDownload = false,
                 discordClientHello = false,
                 elapsedMs = System.currentTimeMillis() - start,
+                ytError = ytHelloErr,
             )
         }
 
         // 2. Discord ClientHello probe
-        val discordHello = testRealisticTlsClientHello(
+        val (discordHello, discordErr) = testRealisticTlsClientHelloDetailed(
             proxyPort = proxyPort,
             targetHost = DISCORD_GATEWAY_HOST,
             timeoutMs = 2000,
@@ -94,13 +97,15 @@ object ByeDpiProbe {
                 ytMediaDownload = false,
                 discordClientHello = discordHello,
                 elapsedMs = System.currentTimeMillis() - start,
+                ytError = ytHelloErr,
+                discordError = discordErr,
             )
         }
 
         // 3. YouTube Media Freeze probe: download > 20 KB thumbnail through SOCKS5.
         // TSPU allows the TLS handshake through on flawed split strategies, then freezes TCP stream after 16-20 KB.
-        val ytMedia = if (ytHello) {
-            testDownloadMedia(
+        val (ytMedia, ytMediaErr) = if (ytHello) {
+            testDownloadMediaDetailed(
                 proxyPort = proxyPort,
                 urlStr = YOUTUBE_PROBE_IMAGE,
                 minBytes = 20_000,
@@ -108,7 +113,7 @@ object ByeDpiProbe {
                 auth = auth,
             )
         } else {
-            false
+            false to null
         }
 
         ProbeResult(
@@ -116,6 +121,8 @@ object ByeDpiProbe {
             ytMediaDownload = ytMedia,
             discordClientHello = discordHello,
             elapsedMs = System.currentTimeMillis() - start,
+            ytError = ytHelloErr ?: ytMediaErr,
+            discordError = discordErr,
         )
     }
 
@@ -132,7 +139,15 @@ object ByeDpiProbe {
         targetPort: Int = 443,
         timeoutMs: Int = 2500,
         auth: ByeDpiManager.ByeDpiAuth? = ByeDpiManager.currentAuth,
-    ): Boolean {
+    ): Boolean = testRealisticTlsClientHelloDetailed(proxyPort, targetHost, targetPort, timeoutMs, auth).first
+
+    private fun testRealisticTlsClientHelloDetailed(
+        proxyPort: Int,
+        targetHost: String,
+        targetPort: Int = 443,
+        timeoutMs: Int = 2500,
+        auth: ByeDpiManager.ByeDpiAuth? = ByeDpiManager.currentAuth,
+    ): Pair<Boolean, String?> {
         var socket: Socket? = null
         return try {
             socket = Socket()
@@ -150,8 +165,9 @@ object ByeDpiProbe {
                 val greetingResp = ByteArray(2)
                 readExact(input, greetingResp)
                 if (greetingResp[0] != 0x05.toByte() || greetingResp[1] != 0x02.toByte()) {
-                    Log.w(TAG, "SOCKS5 auth greeting failed on port $proxyPort: method ${greetingResp[1]}")
-                    return false
+                    val reason = "SOCKS5 auth greeting failed: method ${greetingResp[1]}"
+                    Log.w(TAG, "$reason on port $proxyPort")
+                    return false to reason
                 }
 
                 val uBytes = auth.username.toByteArray(Charsets.US_ASCII)
@@ -168,8 +184,9 @@ object ByeDpiProbe {
                 val authResp = ByteArray(2)
                 readExact(input, authResp)
                 if (authResp[0] != 0x01.toByte() || authResp[1] != 0x00.toByte()) {
-                    Log.w(TAG, "SOCKS5 auth failed on port $proxyPort: status ${authResp[1]}")
-                    return false
+                    val reason = "SOCKS5 auth rejected: status ${authResp[1]}"
+                    Log.w(TAG, "$reason on port $proxyPort")
+                    return false to reason
                 }
             } else {
                 output.write(byteArrayOf(0x05, 0x01, 0x00))
@@ -178,8 +195,9 @@ object ByeDpiProbe {
                 val greetingResp = ByteArray(2)
                 readExact(input, greetingResp)
                 if (greetingResp[0] != 0x05.toByte() || greetingResp[1] != 0x00.toByte()) {
-                    Log.w(TAG, "SOCKS5 handshake failed on port $proxyPort")
-                    return false
+                    val reason = "SOCKS5 handshake failed"
+                    Log.w(TAG, "$reason on port $proxyPort")
+                    return false to reason
                 }
             }
 
@@ -198,8 +216,9 @@ object ByeDpiProbe {
             val connHeader = ByteArray(4)
             readExact(input, connHeader)
             if (connHeader[0] != 0x05.toByte() || connHeader[1] != 0x00.toByte()) {
-                Log.d(TAG, "SOCKS5 connect to $targetHost returned status ${connHeader[1]}")
-                return false
+                val reason = "SOCKS5 connect status ${connHeader[1]}"
+                Log.d(TAG, "$reason for $targetHost")
+                return false to reason
             }
             // Skip bound address
             when (connHeader[3].toInt()) {
@@ -222,16 +241,22 @@ object ByeDpiProbe {
             readExact(input, recordHeader)
 
             if (recordHeader[0] != 0x16.toByte()) {
-                Log.d(TAG, "Non-TLS record received from $targetHost: ${recordHeader[0]}")
-                return false
+                val reason = "Non-TLS record 0x${(recordHeader[0].toInt() and 0xff).toString(16)}"
+                Log.d(TAG, "$reason from $targetHost")
+                return false to reason
             }
 
             // Read handshake type (1 byte): 0x02 = ServerHello
             val hsType = input.read()
-            hsType == 0x02
+            if (hsType == 0x02) {
+                true to null
+            } else {
+                false to "Unexpected TLS handshake type $hsType"
+            }
         } catch (e: Exception) {
-            Log.d(TAG, "TLS ClientHello probe failed for $targetHost: ${e.message}")
-            false
+            val reason = "${e.javaClass.simpleName}: ${e.message}"
+            Log.d(TAG, "TLS ClientHello probe failed for $targetHost: $reason")
+            false to reason
         } finally {
             runCatching { socket?.close() }
         }
@@ -246,7 +271,15 @@ object ByeDpiProbe {
         minBytes: Long = 20_000,
         timeoutMs: Int = 4000,
         auth: ByeDpiManager.ByeDpiAuth? = ByeDpiManager.currentAuth,
-    ): Boolean {
+    ): Boolean = testDownloadMediaDetailed(proxyPort, urlStr, minBytes, timeoutMs, auth).first
+
+    private fun testDownloadMediaDetailed(
+        proxyPort: Int,
+        urlStr: String,
+        minBytes: Long = 20_000,
+        timeoutMs: Int = 4000,
+        auth: ByeDpiManager.ByeDpiAuth? = ByeDpiManager.currentAuth,
+    ): Pair<Boolean, String?> {
         var connection: HttpURLConnection? = null
         return try {
             if (auth != null) {
@@ -265,8 +298,9 @@ object ByeDpiProbe {
 
             val code = connection.responseCode
             if (code !in 200..399) {
-                Log.d(TAG, "Media download probe returned HTTP $code")
-                return false
+                val reason = "Media probe HTTP $code"
+                Log.d(TAG, reason)
+                return false to reason
             }
 
             val stream = connection.inputStream
@@ -279,10 +313,15 @@ object ByeDpiProbe {
                 totalRead += r
             }
 
-            totalRead >= minBytes
+            if (totalRead >= minBytes) {
+                true to null
+            } else {
+                false to "Media stream stalled at $totalRead/$minBytes bytes"
+            }
         } catch (e: Exception) {
-            Log.d(TAG, "Media download probe error: ${e.message}")
-            false
+            val reason = "Media probe ${e.javaClass.simpleName}: ${e.message}"
+            Log.d(TAG, reason)
+            false to reason
         } finally {
             connection?.disconnect()
         }

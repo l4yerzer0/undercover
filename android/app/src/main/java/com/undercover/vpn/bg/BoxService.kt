@@ -163,17 +163,18 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                     TAG,
                     "Starting core with profile '${profile.name}' (node=${userProfile.primaryNodeTag ?: "default"})",
                 )
-                val finalConfig = applyRouting(profile, content, userProfile)
+                val applied = applyRouting(profile, content, userProfile)
                 com.undercover.vpn.utils.AppLogBuffer.i(
                     TAG,
                     "Config ready (byeDpiPort=${ByeDpiManager.port}, xrayRunning=${XrayManager.isRunning})",
                 )
                 commandServer.startOrReloadService(
-                    finalConfig,
+                    applied.configJson,
                     OverrideOptions().apply {
                         autoRedirect = Settings.autoRedirect
                     },
                 )
+                syncPrimarySelector(applied.selectorTag, applied.selectedNodeTag)
                 com.undercover.vpn.utils.AppLogBuffer.i(TAG, "Core startOrReloadService completed")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -220,6 +221,21 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         }
     }
 
+    private data class AppliedRouting(
+        val configJson: String,
+        val selectorTag: String?,
+        val selectedNodeTag: String?,
+    )
+
+    private fun syncPrimarySelector(selectorTag: String?, nodeTag: String?) {
+        if (selectorTag.isNullOrBlank() || nodeTag.isNullOrBlank()) return
+        runCatching {
+            Libbox.newStandaloneCommandClient().selectOutbound(selectorTag, nodeTag)
+        }.onFailure {
+            Log.d(TAG, "selectOutbound($selectorTag -> $nodeTag) skipped: ${it.message}")
+        }
+    }
+
     /**
      * Brings the embedded ByeDPI proxy in line with settings and returns the
      * profile the core should actually run, with per-app routing rules injected.
@@ -231,8 +247,8 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         profile: Profile,
         content: String,
         userProfile: com.undercover.vpn.database.UserProfile,
-    ): String {
-        val migrated = com.undercover.vpn.shared.parser.SingBoxConfigMigrator.migrate(content)
+    ): AppliedRouting {
+        var migrated = com.undercover.vpn.shared.parser.SingBoxConfigMigrator.migrate(content)
         val byeDpiPort = if (Settings.byeDpiEnabled) {
             ByeDpiManager.port ?: ByeDpiManager.start(Settings.byeDpiStrategy)
         } else {
@@ -245,11 +261,18 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
         val resolvedChannels = mutableListOf<RoutingConfig.ResolvedChannel>()
         val xrayEndpoints = mutableListOf<Pair<Int, Pair<String?, String?>>>()
+        val nodesInfo = com.undercover.vpn.shared.parser.SubscriptionNodesHelper
+            .extractNodesInfo(migrated, profile.typed.path)
         val effectivePrimaryNodeTag = userProfile.primaryNodeTag
-            ?: com.undercover.vpn.shared.parser.SubscriptionNodesHelper
-                .extractNodesInfo(migrated, profile.typed.path)
-                .selectedNodeTag
+            ?.takeIf { tag -> nodesInfo.nodes.isEmpty() || nodesInfo.nodes.any { it.tag == tag } }
+            ?: nodesInfo.selectedNodeTag
             ?: "proxy"
+        val selectorTag = nodesInfo.selectorTag
+        if (!selectorTag.isNullOrEmpty() && nodesInfo.selectedNodeTag != effectivePrimaryNodeTag) {
+            com.undercover.vpn.shared.parser.SubscriptionNodesHelper
+                .selectNodeInConfig(migrated, selectorTag, effectivePrimaryNodeTag)
+                ?.let { migrated = it }
+        }
         xrayEndpoints.add(0 to (profile.typed.path to effectivePrimaryNodeTag))
 
         if (Settings.isProMode) {
@@ -285,7 +308,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         val anyXray = primaryUsesXray || resolvedChannels.any { it.usesXray }
 
         val xrayAuth = if (anyXray) {
-            XrayManager.prepareSession()
+            val existingAuth = XrayManager.currentAuth
+            if (XrayManager.isRunning && existingAuth != null) {
+                existingAuth
+            } else {
+                XrayManager.prepareSession()
+            }
         } else {
             XrayManager.stop()
             null
@@ -322,7 +350,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             XrayManager.stop()
         }
 
-        return generated
+        return AppliedRouting(
+            configJson = generated,
+            selectorTag = nodesInfo.selectorTag,
+            selectedNodeTag = effectivePrimaryNodeTag,
+        )
     }
 
     private fun hasLocalSocksOutbound(configJson: String): Boolean {
@@ -390,13 +422,17 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             "${userProfile.name}: ${profile.name}"
         }
         try {
+            val applied = applyRouting(profile, content, userProfile)
             commandServer.startOrReloadService(
-                applyRouting(profile, content, userProfile),
+                applied.configJson,
                 OverrideOptions().apply {
                     autoRedirect = Settings.autoRedirect
                 },
             )
+            syncPrimarySelector(applied.selectorTag, applied.selectedNodeTag)
+            com.undercover.vpn.utils.AppLogBuffer.i(TAG, "Core serviceReload completed")
         } catch (e: Exception) {
+            com.undercover.vpn.utils.AppLogBuffer.e(TAG, "serviceReload failed", e)
             stopAndAlert(Alert.CreateService, e.message)
             return
         }

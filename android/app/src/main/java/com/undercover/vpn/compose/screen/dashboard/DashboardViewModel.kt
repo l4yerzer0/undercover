@@ -487,9 +487,8 @@ class DashboardViewModel :
                     selectProfile(profileId)
                 } else if (_serviceStatus.value == Status.Started) {
                     val wasXrayRunning = XrayManager.isRunning
-                    XrayManager.ensureForConfig(Application.application, profile.typed.path)
-                    val isXrayNowRunning = XrayManager.isRunning
-                    if (wasXrayRunning != isXrayNowRunning) {
+                    val newNodeUsesXray = SubscriptionNodesHelper.loadXrayConfigForNode(profile.typed.path, nodeTag) != null
+                    if (wasXrayRunning || newNodeUsesXray) {
                         runCatching {
                             CommandTarget.standaloneClient().serviceReload()
                         }

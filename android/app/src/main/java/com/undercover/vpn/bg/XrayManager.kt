@@ -94,7 +94,13 @@ object XrayManager {
             stop()
             return
         }
-        startWithJson(context, xrayJson)
+        val effectiveAuth = activeAuth ?: prepareSession()
+        val combined = XrayConfigGenerator.combineMultiXrayConfigs(
+            indexedConfigs = listOf(0 to xrayJson),
+            basePort = effectiveAuth.basePort,
+            auth = effectiveAuth,
+        ) ?: xrayJson
+        startWithJson(context, combined, effectiveAuth)
     }
 
     fun ensureForDualConfig(
@@ -146,17 +152,25 @@ object XrayManager {
             stop()
             return
         }
-        activeAuth = effectiveAuth
-        startWithJson(context, combinedXray)
+        startWithJson(context, combinedXray, effectiveAuth)
     }
 
-    fun startWithJson(context: Context, xrayJson: String) {
+    fun startWithJson(
+        context: Context,
+        xrayJson: String,
+        auth: XrayConfigGenerator.XrayBridgeAuth? = activeAuth,
+    ) {
         synchronized(lock) {
             val current = process
             if (current != null && current.isAlive && activeConfigText == xrayJson) {
+                if (auth != null) activeAuth = auth
                 return
             }
-            stopLocked()
+            stopLocked(clearAuth = false)
+            if (auth != null) {
+                activeAuth = auth
+                ensureAuthenticator()
+            }
 
             val binary = resolveXrayBinary(context)
             if (!binary.canExecute()) {
@@ -288,11 +302,16 @@ object XrayManager {
         }
     }
 
-    private fun stopLocked() {
-        val proc = process ?: return
+    private fun stopLocked(clearAuth: Boolean = true) {
+        val proc = process ?: run {
+            if (clearAuth) activeAuth = null
+            return
+        }
         process = null
         activeConfigText = null
-        activeAuth = null
+        if (clearAuth) {
+            activeAuth = null
+        }
         try {
             proc.destroy()
             if (proc.isAlive) {

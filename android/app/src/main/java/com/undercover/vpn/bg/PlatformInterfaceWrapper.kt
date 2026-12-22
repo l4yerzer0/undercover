@@ -60,40 +60,49 @@ interface PlatformInterfaceWrapper : PlatformInterface {
         destinationAddress: String,
         destinationPort: Int,
     ): ConnectionOwner {
-        try {
-            val uid =
-                Application.connectivity.getConnectionOwnerUid(
-                    ipProtocol,
-                    InetSocketAddress(sourceAddress, sourcePort),
-                    InetSocketAddress(destinationAddress, destinationPort),
-                )
-            if (uid == Process.INVALID_UID) {
+        val uid = try {
+            Application.connectivity.getConnectionOwnerUid(
+                ipProtocol,
+                InetSocketAddress(sourceAddress, sourcePort),
+                InetSocketAddress(destinationAddress, destinationPort),
+            )
+        } catch (e: Exception) {
+            Log.e("PlatformInterface", "getConnectionOwnerUid", e)
+            throw e
+        }
+        if (uid == Process.INVALID_UID) {
+            if (ipProtocol == OsConstants.IPPROTO_TCP) {
                 com.undercover.vpn.utils.AppLogBuffer.w(
                     "PlatformInterface",
                     "findConnectionOwner: INVALID_UID for proto=$ipProtocol $sourceAddress:$sourcePort -> $destinationAddress:$destinationPort",
                 )
-                if (ipProtocol == OsConstants.IPPROTO_TCP) {
-                    val unknownOwner = ConnectionOwner()
-                    unknownOwner.userId = -1
-                    unknownOwner.userName = com.undercover.vpn.routing.RoutingConfig.UNKNOWN_TCP_OWNER_PACKAGE
-                    unknownOwner.setAndroidPackageNames(
-                        StringArray(listOf(com.undercover.vpn.routing.RoutingConfig.UNKNOWN_TCP_OWNER_PACKAGE).iterator()),
-                    )
-                    return unknownOwner
-                }
-                error("android: connection owner not found")
+                val unknownOwner = ConnectionOwner()
+                unknownOwner.userId = -1
+                unknownOwner.userName = com.undercover.vpn.routing.RoutingConfig.UNKNOWN_TCP_OWNER_PACKAGE
+                unknownOwner.setAndroidPackageNames(
+                    StringArray(listOf(com.undercover.vpn.routing.RoutingConfig.UNKNOWN_TCP_OWNER_PACKAGE).iterator()),
+                )
+                return unknownOwner
             }
-            val packages = Application.packageManager.getPackagesForUid(uid)
-            val owner = ConnectionOwner()
-            owner.userId = uid
-            owner.userName = packages?.firstOrNull() ?: ""
-            owner.setAndroidPackageNames(StringArray(packages?.toList()?.iterator() ?: emptyList<String>().iterator()))
-            return owner
+            // Ephemeral UDP sockets (DNS/QUIC) often close before sock_diag lookup;
+            // report "not found" to libbox without dumping Log.e / System.err stack traces.
+            Log.d(
+                "PlatformInterface",
+                "findConnectionOwner: INVALID_UID for proto=$ipProtocol $sourceAddress:$sourcePort -> $destinationAddress:$destinationPort",
+            )
+            error("android: connection owner not found")
+        }
+        val packages = try {
+            Application.packageManager.getPackagesForUid(uid)
         } catch (e: Exception) {
-            Log.e("PlatformInterface", "getConnectionOwnerUid", e)
-            e.printStackTrace(System.err)
+            Log.e("PlatformInterface", "getPackagesForUid($uid)", e)
             throw e
         }
+        val owner = ConnectionOwner()
+        owner.userId = uid
+        owner.userName = packages?.firstOrNull() ?: ""
+        owner.setAndroidPackageNames(StringArray(packages?.toList()?.iterator() ?: emptyList<String>().iterator()))
+        return owner
     }
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
