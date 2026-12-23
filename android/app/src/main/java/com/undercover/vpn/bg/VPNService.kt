@@ -10,10 +10,12 @@ import android.util.Log
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.Notification
 import io.nekohasekai.libbox.TunOptions
+import com.undercover.vpn.R
 import com.undercover.vpn.byedpi.ByeDpiSocketProtector
 import com.undercover.vpn.database.Settings
 import com.undercover.vpn.ktx.toIpPrefix
 import com.undercover.vpn.ktx.toList
+import com.undercover.vpn.utils.AppLogBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -69,11 +71,13 @@ class VPNService :
 
         val builder =
             Builder()
-                .setSession("sing-box")
+                .setSession(getString(R.string.app_name))
                 .setMtu(options.mtu)
 
         // Set once a per-app (include/exclude) list is actually pushed to the builder.
         var perAppProxyApplied = false
+        var excludedCount = 0
+        var selfExcluded = false
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
@@ -176,6 +180,7 @@ class VPNService :
                     try {
                         val nextPackage = excludePackage.next()
                         builder.addDisallowedApplication(nextPackage)
+                        excludedCount++
                         Log.d("VPNService", "addDisallowedApplication: $nextPackage")
                     } catch (e: NameNotFoundException) {
                         Log.e("VPNService", "addDisallowedApplication failed", e)
@@ -188,7 +193,7 @@ class VPNService :
             // their own sockets via protect(fd), so keeping our app inside TUN lets IpInfoProbe
             // and LatencyProbe measure the actual VPN exit path.
             if (!hasIncludePackage && XrayManager.isRunning) {
-                runCatching { builder.addDisallowedApplication(packageName) }
+                selfExcluded = runCatching { builder.addDisallowedApplication(packageName) }.isSuccess
             }
         }
 
@@ -218,6 +223,10 @@ class VPNService :
         val pfd =
             builder.establish() ?: error("android: the application is not prepared or is revoked")
         service.fileDescriptor = pfd
+        AppLogBuffer.i(
+            TAG,
+            "TUN established (fd=${pfd.fd}, mtu=${options.mtu}, autoRoute=${options.autoRoute}, perApp=$perAppProxyApplied, excluded=$excludedCount, selfExcluded=$selfExcluded)",
+        )
         return pfd.fd
     }
 

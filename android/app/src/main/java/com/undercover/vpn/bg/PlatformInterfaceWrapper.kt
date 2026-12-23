@@ -122,6 +122,8 @@ interface PlatformInterfaceWrapper : PlatformInterface {
             val linkProperties = Application.connectivity.getLinkProperties(network) ?: continue
             val networkCapabilities =
                 Application.connectivity.getNetworkCapabilities(network) ?: continue
+            // Skip VPN/tun networks so sing-box doesn't treat its own or a stale tun0 as a physical Wi-Fi uplink
+            if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
             boxInterface.name = linkProperties.interfaceName
             val networkInterface =
                 networkInterfaces.find { it.name == boxInterface.name } ?: continue

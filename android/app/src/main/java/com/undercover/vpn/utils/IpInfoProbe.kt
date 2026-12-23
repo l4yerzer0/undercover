@@ -21,8 +21,9 @@ data class ExitNodeInfo(
 )
 
 object IpInfoProbe {
-    private const val CONNECT_TIMEOUT_MS = 5_000
-    private const val READ_TIMEOUT_MS = 5_000
+    private const val TAG = "IpInfoProbe"
+    private const val CONNECT_TIMEOUT_MS = 8_000
+    private const val READ_TIMEOUT_MS = 8_000
 
     /**
      * Determines the local network IPv4 address of the physical interface (Wi-Fi or Mobile),
@@ -113,7 +114,8 @@ object IpInfoProbe {
         try {
             val url = URL("https://ipwho.is/")
             conn = openConnection(url)
-            if (conn.responseCode == 200) {
+            val code = conn.responseCode
+            if (code == 200) {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(body)
                 if (json.optBoolean("success", true)) {
@@ -135,9 +137,14 @@ object IpInfoProbe {
                             locale = getLocaleForCountry(countryCode),
                         )
                     }
+                } else {
+                    AppLogBuffer.w(TAG, "ipwho.is returned success=false (viaXray=${com.undercover.vpn.bg.XrayManager.isRunning})")
                 }
+            } else {
+                AppLogBuffer.w(TAG, "ipwho.is HTTP $code (viaXray=${com.undercover.vpn.bg.XrayManager.isRunning})")
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogBuffer.w(TAG, "ipwho.is failed (viaXray=${com.undercover.vpn.bg.XrayManager.isRunning}): ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             conn?.disconnect()
         }
@@ -149,7 +156,8 @@ object IpInfoProbe {
         try {
             val url = URL("https://ipapi.co/json/")
             conn = openConnection(url)
-            if (conn.responseCode == 200) {
+            val code = conn.responseCode
+            if (code == 200) {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(body)
                 val ip = json.optString("ip")
@@ -169,8 +177,11 @@ object IpInfoProbe {
                         locale = getLocaleForCountry(countryCode),
                     )
                 }
+            } else {
+                AppLogBuffer.w(TAG, "ipapi.co HTTP $code (viaXray=${com.undercover.vpn.bg.XrayManager.isRunning})")
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogBuffer.w(TAG, "ipapi.co failed (viaXray=${com.undercover.vpn.bg.XrayManager.isRunning}): ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             conn?.disconnect()
         }
@@ -182,7 +193,8 @@ object IpInfoProbe {
         try {
             val url = URL("https://api.ipify.org?format=json")
             conn = openConnection(url)
-            if (conn.responseCode == 200) {
+            val code = conn.responseCode
+            if (code == 200) {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(body)
                 val ip = json.optString("ip")
@@ -196,8 +208,11 @@ object IpInfoProbe {
                         locale = "en-US",
                     )
                 }
+            } else {
+                AppLogBuffer.w(TAG, "api.ipify.org HTTP $code (viaXray=${com.undercover.vpn.bg.XrayManager.isRunning})")
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogBuffer.w(TAG, "api.ipify.org failed (viaXray=${com.undercover.vpn.bg.XrayManager.isRunning}): ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             conn?.disconnect()
         }

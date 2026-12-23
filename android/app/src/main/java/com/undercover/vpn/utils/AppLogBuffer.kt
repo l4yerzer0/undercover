@@ -45,6 +45,7 @@ object AppLogBuffer {
         "FirstProfile",
         "RuleSet",
         "IpInfoProbe",
+        "LatencyProbe",
         "Update",
         "Hook",
         "SingBox",

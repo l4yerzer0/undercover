@@ -17,16 +17,21 @@ import java.net.URL
  * whole path.
  */
 object LatencyProbe {
+    private const val TAG = "LatencyProbe"
     private const val PROBE_URL = "https://cp.cloudflare.com/generate_204"
-    private const val TIMEOUT_MS = 5_000
+    private const val TIMEOUT_MS = 8_000
+
+    @Volatile
+    private var lastError: String? = null
 
     /** Round trip in milliseconds, or null if the probe failed. */
     suspend fun measure(): Long? = withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
+        val viaXray = com.undercover.vpn.bg.XrayManager.isRunning
         try {
             val startedAt = System.nanoTime()
             val url = URL(PROBE_URL)
-            val rawConn = if (com.undercover.vpn.bg.XrayManager.isRunning) {
+            val rawConn = if (viaXray) {
                 com.undercover.vpn.bg.XrayManager.ensureAuthenticator()
                 val proxy = java.net.Proxy(
                     java.net.Proxy.Type.SOCKS,
@@ -48,8 +53,14 @@ object LatencyProbe {
                 useCaches = false
             }
             connection.responseCode
+            lastError = null
             (System.nanoTime() - startedAt) / 1_000_000
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            val err = "viaXray=$viaXray: ${e.javaClass.simpleName}: ${e.message}"
+            if (err != lastError) {
+                lastError = err
+                AppLogBuffer.w(TAG, "probe failed ($err)")
+            }
             null
         } finally {
             connection?.disconnect()

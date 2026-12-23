@@ -49,14 +49,16 @@ object DefaultNetworkMonitor {
                     Thread.sleep(100)
                     continue
                 }
+                val interfaceName = linkProperties.interfaceName ?: continue
                 var interfaceIndex: Int
                 try {
-                    interfaceIndex = NetworkInterface.getByName(linkProperties.interfaceName).index
+                    interfaceIndex = NetworkInterface.getByName(interfaceName)?.index ?: continue
                 } catch (e: Exception) {
                     Thread.sleep(100)
                     continue
                 }
-                listener.updateDefaultInterface(linkProperties.interfaceName, interfaceIndex, false, false)
+                listener.updateDefaultInterface(interfaceName, interfaceIndex, false, false)
+                return
             }
         } else {
             listener.updateDefaultInterface("", -1, false, false)
