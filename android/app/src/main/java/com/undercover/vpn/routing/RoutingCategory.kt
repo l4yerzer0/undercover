@@ -12,7 +12,7 @@ enum class RoutingCategory(
         titleRes = R.string.routing_cat_ai,
         descRes = R.string.routing_cat_ai_desc,
         ruleSetTags = listOf(RuleSetManager.TAG_GEOSITE_AI),
-        fallbackDomains = listOf("openai.com", "chatgpt.com", "anthropic.com", "claude.ai", "gemini.google.com"),
+        fallbackDomains = RoutingConfig.AI_DOMAINS_PRESET,
     ),
     YOUTUBE(
         titleRes = R.string.routing_cat_youtube,

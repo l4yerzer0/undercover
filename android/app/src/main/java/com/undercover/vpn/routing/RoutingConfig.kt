@@ -101,6 +101,61 @@ object RoutingConfig {
         "dis.gd",
     )
 
+    val AI_DOMAINS_PRESET = listOf(
+        // Google Gemini web, AI Studio, Antigravity & Android Gemini app backends
+        "gemini.google.com",
+        "bard.google.com",
+        "aistudio.google.com",
+        "makersuite.google.com",
+        "ai.google.dev",
+        "generativelanguage.googleapis.com",
+        "alkalimakersuite-pa.clients6.google.com",
+        "proactivebackend-pa.googleapis.com",
+        "robinfrontend-pa.googleapis.com",
+        "assistant-s3-pa.googleapis.com",
+        "geller-pa.googleapis.com",
+        "waa-pa.clients6.google.com",
+        "aisandbox-pa.googleapis.com",
+        "aida.googleapis.com",
+        "cloudcode-pa.googleapis.com",
+        "daily-cloudcode-pa.googleapis.com",
+        "deepmind.com",
+        "deepmind.google",
+        "notebooklm.google.com",
+        "notebooklm.google",
+        "labs.google",
+        "labs.google.com",
+        "jules.google.com",
+        "opal.google",
+        "antigravity.google",
+        // OpenAI, Anthropic, Perplexity, Grok, Copilot
+        "openai.com",
+        "chatgpt.com",
+        "oaistatic.com",
+        "oaiusercontent.com",
+        "anthropic.com",
+        "claude.ai",
+        "claude.com",
+        "perplexity.ai",
+        "copilot.microsoft.com",
+        "grok.com",
+        "x.ai",
+    )
+
+    // Google domains that must stay on the VPN proxy before RU direct rules (.ru / geosite-ru / geoip-ru)
+    // so Google.ru redirects and Russian GGC edge IPs do not trigger "unsupported country" in Gemini.
+    val GOOGLE_GEO_PROTECTED_DOMAINS = listOf(
+        "google.ru",
+        "google.com",
+        "googleapis.com",
+        "gstatic.com",
+        "googleusercontent.com",
+        "google.dev",
+        "g.co",
+    )
+
+    const val GEMINI_ANDROID_PACKAGE = "com.google.android.apps.bard"
+
     val FALLBACK_RU_APPS = listOf(
         "ru.sberbankmobile",
         "com.idamob.tinkoff.android",
@@ -188,11 +243,12 @@ object RoutingConfig {
         val directApps = activeProfile.directApps
         val byeDpiApps = if (byeDpiPort != null) activeProfile.byeDpiApps else emptySet()
 
-        val directDomains = mutableListOf<String>()
-        if (activeProfile.routingDirectRuSites) {
-            directDomains.addAll(RU_DOMAINS_PRESET)
-        }
-        directDomains.addAll(activeProfile.directDomains)
+        val customDirectDomains = activeProfile.directDomains
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val presetDirectDomains = if (activeProfile.routingDirectRuSites) RU_DOMAINS_PRESET else emptyList()
+        val hasAnyDirectDomains = customDirectDomains.isNotEmpty() || presetDirectDomains.isNotEmpty()
 
         val allRuleSetSpecs = LinkedHashMap<String, RuleSetManager.RuleSetSpec>()
         val directRuleSetTags = mutableListOf<String>()
@@ -309,7 +365,7 @@ object RoutingConfig {
                 }
             }
 
-            if (effectiveDirectApps.isNotEmpty() || directDomains.isNotEmpty() || directRuleSetTags.isNotEmpty()) {
+            if (effectiveDirectApps.isNotEmpty() || hasAnyDirectDomains || directRuleSetTags.isNotEmpty()) {
                 ensureDirectOutbound(config)
             }
             if ((byeDpiApps.isNotEmpty() || byeDpiDomains.isNotEmpty()) && byeDpiPort != null) {
@@ -337,7 +393,7 @@ object RoutingConfig {
                             anySpecAvailable = true
                         }
                     }
-                    if (!anySpecAvailable && cat.fallbackDomains.isNotEmpty()) {
+                    if ((!anySpecAvailable || cat == RoutingCategory.AI) && cat.fallbackDomains.isNotEmpty()) {
                         chDomains.addAll(cat.fallbackDomains)
                     }
                 }
@@ -356,6 +412,18 @@ object RoutingConfig {
             val route = config.optJSONObject("route") ?: JSONObject().also { config.put("route", it) }
             val rules = route.optJSONArray("rules") ?: JSONArray().also { route.put("rules", it) }
 
+            val mainProxyTag = resolveMainProxyOutboundTag(config, route)
+            val useAiGeoProtection = activeProfile.routingDirectRuSites && mainProxyTag != null
+            var aiRuleSetAvailable = false
+            if (useAiGeoProtection) {
+                RuleSetManager.specForTag(RuleSetManager.TAG_GEOSITE_AI)?.let { spec ->
+                    if (RuleSetManager.isAvailable(spec.tag)) {
+                        allRuleSetSpecs[spec.tag] = spec
+                        aiRuleSetAvailable = true
+                    }
+                }
+            }
+
             if (allRuleSetSpecs.isNotEmpty()) {
                 val ruleSets = route.optJSONArray("rule_set") ?: JSONArray().also { route.put("rule_set", it) }
                 for (spec in allRuleSetSpecs.values) {
@@ -371,7 +439,11 @@ object RoutingConfig {
             }
 
             val generated = mutableListOf<JSONObject>()
-            val dnsRules = config.optJSONObject("dns")?.optJSONArray("rules")
+            val dnsObj = config.optJSONObject("dns")
+            fun ensureDnsRules(): JSONArray? {
+                val dns = dnsObj ?: return null
+                return dns.optJSONArray("rules") ?: JSONArray().also { dns.put("rules", it) }
+            }
 
             // 1. Channel explicit rules (apps, domains, categories) — highest user priority
             for (pc in preparedChannels) {
@@ -387,7 +459,7 @@ object RoutingConfig {
                         .put("domain_suffix", JSONArray(pc.domains))
                         .put("action", "route")
                         .put("outbound", tag)
-                    dnsRules?.put(
+                    ensureDnsRules()?.put(
                         JSONObject()
                             .put("domain_suffix", JSONArray(pc.domains))
                             .put("server", pc.resolved.dnsTag),
@@ -398,7 +470,7 @@ object RoutingConfig {
                         .put("rule_set", JSONArray(pc.ruleSetTags))
                         .put("action", "route")
                         .put("outbound", tag)
-                    dnsRules?.put(
+                    ensureDnsRules()?.put(
                         JSONObject()
                             .put("rule_set", JSONArray(pc.ruleSetTags))
                             .put("server", pc.resolved.dnsTag),
@@ -431,7 +503,42 @@ object RoutingConfig {
                     .put("outbound", RoutingSection.BYEDPI.outboundTag)
             }
 
-            // 3. Direct rules
+            // 3. User-specified custom direct domains (take precedence over automatic presets)
+            if (customDirectDomains.isNotEmpty()) {
+                generated += JSONObject()
+                    .put("domain_suffix", JSONArray(customDirectDomains))
+                    .put("action", "route")
+                    .put("outbound", RoutingSection.DIRECT.outboundTag)
+            }
+
+            // 4. Protect AI / Gemini / Google domains from leaking to direct-out via .ru / geosite-ru / geoip-ru
+            if (useAiGeoProtection) {
+                val proxyOutbound = mainProxyTag
+                val customDirectSet = customDirectDomains.toSet()
+                if (!effectiveDirectApps.contains(GEMINI_ANDROID_PACKAGE)) {
+                    generated += JSONObject()
+                        .put("package_name", JSONArray(listOf(GEMINI_ANDROID_PACKAGE)))
+                        .put("action", "route")
+                        .put("outbound", proxyOutbound)
+                }
+                if (aiRuleSetAvailable) {
+                    generated += JSONObject()
+                        .put("rule_set", JSONArray(listOf(RuleSetManager.TAG_GEOSITE_AI)))
+                        .put("action", "route")
+                        .put("outbound", proxyOutbound)
+                }
+                val protectedDomains = (AI_DOMAINS_PRESET + GOOGLE_GEO_PROTECTED_DOMAINS)
+                    .distinct()
+                    .filter { it !in customDirectSet }
+                if (protectedDomains.isNotEmpty()) {
+                    generated += JSONObject()
+                        .put("domain_suffix", JSONArray(protectedDomains))
+                        .put("action", "route")
+                        .put("outbound", proxyOutbound)
+                }
+            }
+
+            // 5. Direct rules (apps, RU rule-sets, RU preset domains)
             if (effectiveDirectApps.isNotEmpty()) {
                 if (excludePackageApplied) {
                     // Apps already excluded from TUN via VpnService.addDisallowedApplication
@@ -467,9 +574,9 @@ object RoutingConfig {
                     .put("action", "route")
                     .put("outbound", RoutingSection.DIRECT.outboundTag)
             }
-            if (directDomains.isNotEmpty()) {
+            if (presetDirectDomains.isNotEmpty()) {
                 generated += JSONObject()
-                    .put("domain_suffix", JSONArray(directDomains.distinct()))
+                    .put("domain_suffix", JSONArray(presetDirectDomains.distinct()))
                     .put("action", "route")
                     .put("outbound", RoutingSection.DIRECT.outboundTag)
             }
@@ -512,12 +619,13 @@ object RoutingConfig {
                     val hasTarget = rule.has("package_name") || rule.has("domain_suffix") || rule.has("rule_set") || rule.has("source_ip_cidr")
                     if (!hasTarget) return@removeMatching false
                     val isOurRoute = isGeneratedOutbound(outbound)
+                    val isOurAiProtection = rule.optString("action") == "route" && isGeneratedAiProtectionRule(rule)
                     val isOurReject = rule.optString("action") == "reject" && (
                         (rule.optString("network") == "udp" && rule.optInt("port") == 443) ||
                             (rule.has("package_name") && rule.length() == 2) ||
                             (rule.has("source_ip_cidr") && rule.optBoolean("invert", false) && rule.length() == 3)
                         )
-                    isOurRoute || isOurReject
+                    isOurRoute || isOurAiProtection || isOurReject
                 }
             }
             route.optJSONArray("rule_set")?.let { ruleSets ->
@@ -622,6 +730,41 @@ object RoutingConfig {
             !rule.has("rule_set") && !rule.has("ip_cidr") && !rule.has("geoip") && !rule.has("geosite")
         ) {
             return true
+        }
+        return false
+    }
+
+    private fun resolveMainProxyOutboundTag(config: JSONObject, route: JSONObject): String? {
+        val routeFinal = route.optString("final").takeIf {
+            it.isNotBlank() &&
+                it != "direct" &&
+                it != RoutingSection.DIRECT.outboundTag &&
+                it != "block" &&
+                it != "block-out"
+        }
+        return routeFinal ?: findMainOutboundTag(config.optJSONArray("outbounds"))
+    }
+
+    private fun isGeneratedAiProtectionRule(rule: JSONObject): Boolean {
+        val pkgs = rule.optJSONArray("package_name")
+        if (pkgs != null && pkgs.length() == 1 && pkgs.optString(0) == GEMINI_ANDROID_PACKAGE) {
+            return true
+        }
+        val ruleSets = rule.optJSONArray("rule_set")
+        if (ruleSets != null && ruleSets.length() == 1 && ruleSets.optString(0) == RuleSetManager.TAG_GEOSITE_AI) {
+            return true
+        }
+        val domains = rule.optJSONArray("domain_suffix")
+        if (domains != null) {
+            var hasGemini = false
+            var hasRobin = false
+            for (i in 0 until domains.length()) {
+                when (domains.optString(i)) {
+                    "gemini.google.com" -> hasGemini = true
+                    "robinfrontend-pa.googleapis.com" -> hasRobin = true
+                }
+            }
+            if (hasGemini && hasRobin) return true
         }
         return false
     }
