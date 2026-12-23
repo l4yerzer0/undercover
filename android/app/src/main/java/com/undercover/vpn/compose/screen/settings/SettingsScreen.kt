@@ -200,6 +200,13 @@ fun SettingsScreen(navController: NavController) {
                 onClick = { navController.navigate("settings/routing") },
             )
 
+            DossierSettingRow(
+                title = "Конструктор тем",
+                subtitle = "Цвета, шрифты, скругления, стиль контролов, фон и пресеты",
+                badgeText = "NEW",
+                onClick = { navController.navigate("settings/theme_studio") },
+            )
+
             // Section 2: For Developers (Collapsible, closed by default)
             var isDeveloperExpanded by remember { mutableStateOf(false) }
             var showDevWarningDialog by remember { mutableStateOf(false) }

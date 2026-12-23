@@ -248,12 +248,18 @@ class MainActivity :
 
         setContent {
             val themeValue by com.undercover.vpn.database.ThemeState.themeFlow.collectAsState()
+            val customSpec by com.undercover.vpn.database.ThemeState.customThemeSpecFlow.collectAsState()
             val darkTheme = when (themeValue) {
                 1 -> false
                 2 -> true
                 else -> androidx.compose.foundation.isSystemInDarkTheme()
             }
-            com.undercover.vpn.shared.ui.theme.DossierTheme(darkTheme = darkTheme) {
+            val activeSpec = customSpec ?: if (darkTheme) {
+                com.undercover.vpn.shared.ui.theme.studio.ThemePresets.DossierDark
+            } else {
+                com.undercover.vpn.shared.ui.theme.studio.ThemePresets.DossierLight
+            }
+            com.undercover.vpn.shared.ui.theme.DossierTheme(spec = activeSpec) {
                 SFAApp()
             }
         }

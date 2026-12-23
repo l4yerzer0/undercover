@@ -64,6 +64,8 @@ object SettingsKey {
     const val TAILSCALE_SSH_LIGHT_THEME = "tailscale_ssh_light_theme"
     const val TAILSCALE_SSH_DARK_THEME = "tailscale_ssh_dark_theme"
     const val APP_THEME = "app_theme"
+    const val CUSTOM_THEME_JSON = "custom_theme_json"
+    const val SAVED_THEMES_JSON = "saved_themes_json"
     const val HAS_SEEN_ONBOARDING = "has_seen_onboarding"
     const val IS_PRO_MODE = "is_pro_mode"
     const val IS_USER_IN_RUSSIA = "is_user_in_russia"

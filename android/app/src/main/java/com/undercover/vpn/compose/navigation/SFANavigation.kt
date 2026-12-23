@@ -477,6 +477,16 @@ fun SFANavHost(
         }
 
         composable(
+            route = "settings/theme_studio",
+            enterTransition = slideInFromRight,
+            exitTransition = slideOutToLeft,
+            popEnterTransition = slideInFromLeft,
+            popExitTransition = slideOutToRight,
+        ) {
+            com.undercover.vpn.compose.screen.settings.ThemeStudioScreen(navController = navController)
+        }
+
+        composable(
             route = "settings/routing/apps/{section}?channelId={channelId}",
             arguments = listOf(
                 androidx.navigation.navArgument("channelId") {

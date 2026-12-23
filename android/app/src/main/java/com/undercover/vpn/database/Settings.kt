@@ -191,6 +191,8 @@ object Settings {
     var tailscaleSSHDarkTheme by dataStore.string(SettingsKey.TAILSCALE_SSH_DARK_THEME) { "argonaut" }
     
     var appTheme by dataStore.int(SettingsKey.APP_THEME) { 0 }
+    var customThemeJson by dataStore.string(SettingsKey.CUSTOM_THEME_JSON) { "" }
+    var savedThemesJson by dataStore.string(SettingsKey.SAVED_THEMES_JSON) { "" }
     var hasSeenOnboarding by dataStore.boolean(SettingsKey.HAS_SEEN_ONBOARDING) { false }
     var isProMode by dataStore.boolean(SettingsKey.IS_PRO_MODE) { false }
     var isUserInRussia by dataStore.boolean(SettingsKey.IS_USER_IN_RUSSIA) { false }
@@ -241,20 +243,83 @@ object Settings {
 
 object ThemeState {
     val themeFlow = kotlinx.coroutines.flow.MutableStateFlow(Settings.appTheme)
+    val customThemeSpecFlow = kotlinx.coroutines.flow.MutableStateFlow(
+        com.undercover.vpn.shared.ui.theme.studio.ThemeSpecCodec.fromJson(Settings.customThemeJson),
+    )
+    val savedThemesFlow = kotlinx.coroutines.flow.MutableStateFlow(
+        com.undercover.vpn.shared.ui.theme.studio.ThemeSpecCodec.listFromJson(Settings.savedThemesJson),
+    )
 
     fun setTheme(theme: Int) {
         Settings.appTheme = theme
         themeFlow.value = theme
     }
 
+    fun applyCustomTheme(spec: com.undercover.vpn.shared.ui.theme.studio.CustomThemeSpec) {
+        val safe = spec.clamped()
+        val encoded = com.undercover.vpn.shared.ui.theme.studio.ThemeSpecCodec.toJson(safe)
+        Settings.customThemeJson = encoded
+        customThemeSpecFlow.value = safe
+        setTheme(if (safe.isDark) 2 else 1)
+    }
+
+    fun resetCustomTheme() {
+        Settings.customThemeJson = ""
+        customThemeSpecFlow.value = null
+    }
+
+    fun saveCustomTheme(spec: com.undercover.vpn.shared.ui.theme.studio.CustomThemeSpec) {
+        val safe = spec.clamped()
+        val current = savedThemesFlow.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == safe.id }
+        if (idx >= 0) {
+            current[idx] = safe
+        } else {
+            current.add(0, safe)
+        }
+        Settings.savedThemesJson = com.undercover.vpn.shared.ui.theme.studio.ThemeSpecCodec.listToJson(current)
+        savedThemesFlow.value = current
+    }
+
+    fun deleteSavedTheme(id: String) {
+        val current = savedThemesFlow.value.filterNot { it.id == id }
+        Settings.savedThemesJson = com.undercover.vpn.shared.ui.theme.studio.ThemeSpecCodec.listToJson(current)
+        savedThemesFlow.value = current
+    }
+
     fun toggleTheme(isSystemInDarkTheme: Boolean) {
-        val currentIsDark = when (themeFlow.value) {
+        val currentCustom = customThemeSpecFlow.value
+        val currentIsDark = currentCustom?.isDark ?: when (themeFlow.value) {
             1 -> false
             2 -> true
             else -> isSystemInDarkTheme
         }
-        val next = if (currentIsDark) 1 else 2
-        setTheme(next)
+        val nextDark = !currentIsDark
+        if (currentCustom != null) {
+            val pairedPreset = if (nextDark) {
+                com.undercover.vpn.shared.ui.theme.studio.ThemePresets.DossierDark
+            } else {
+                com.undercover.vpn.shared.ui.theme.studio.ThemePresets.DossierLight
+            }
+            if (currentCustom.id == "dossier-dark" || currentCustom.id == "dossier-light") {
+                resetCustomTheme()
+            } else {
+                applyCustomTheme(
+                    currentCustom.copy(
+                        isDark = nextDark,
+                        palette = currentCustom.palette.copy(
+                            background = pairedPreset.palette.background,
+                            surface = pairedPreset.palette.surface,
+                            surfaceContainer = pairedPreset.palette.surfaceContainer,
+                            onBackground = pairedPreset.palette.onBackground,
+                            onSurface = pairedPreset.palette.onSurface,
+                        ),
+                    ),
+                )
+                return
+            }
+        }
+        setTheme(if (nextDark) 2 else 1)
     }
 }
 
