@@ -130,7 +130,7 @@ object XrayManager {
             if (configPath == null) continue
             val map = SubscriptionNodesHelper.loadXrayMap(configPath)
             val xray = if (nodeTag != null) {
-                map[nodeTag] ?: map["proxy"] ?: map.values.firstOrNull()
+                map[nodeTag] ?: map["proxy"]
             } else {
                 map.values.firstOrNull()
             }

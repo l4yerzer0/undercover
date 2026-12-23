@@ -273,7 +273,17 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 .selectNodeInConfig(migrated, selectorTag, effectivePrimaryNodeTag)
                 ?.let { migrated = it }
         }
-        xrayEndpoints.add(0 to (profile.typed.path to effectivePrimaryNodeTag))
+        val primaryXrayMap = com.undercover.vpn.shared.parser.SubscriptionNodesHelper.loadXrayMap(profile.typed.path)
+        val primaryUsesXray = primaryXrayMap[effectivePrimaryNodeTag] != null ||
+            (nodesInfo.nodes.isEmpty() && primaryXrayMap["proxy"] != null) ||
+            (primaryXrayMap.isNotEmpty() && isLocalSocksOutbound(migrated, effectivePrimaryNodeTag))
+        if (primaryUsesXray) {
+            xrayEndpoints.add(0 to (profile.typed.path to effectivePrimaryNodeTag))
+        }
+        com.undercover.vpn.utils.AppLogBuffer.i(
+            TAG,
+            "Resolved primary node='$effectivePrimaryNodeTag' (usesXray=$primaryUsesXray, xrayMapSize=${primaryXrayMap.size})",
+        )
 
         if (Settings.isProMode) {
             userProfile.channels.forEachIndexed { idx, ch ->
@@ -301,10 +311,6 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
         }
 
-        val primaryXrayMap = com.undercover.vpn.shared.parser.SubscriptionNodesHelper.loadXrayMap(profile.typed.path)
-        val primaryUsesXray = primaryXrayMap[effectivePrimaryNodeTag] != null ||
-            primaryXrayMap["proxy"] != null ||
-            (primaryXrayMap.isNotEmpty() && hasLocalSocksOutbound(migrated))
         val anyXray = primaryUsesXray || resolvedChannels.any { it.usesXray }
 
         val xrayAuth = if (anyXray) {
@@ -357,13 +363,14 @@ class BoxService(private val service: Service, private val platformInterface: Pl
         )
     }
 
-    private fun hasLocalSocksOutbound(configJson: String): Boolean {
+    private fun isLocalSocksOutbound(configJson: String, targetTag: String): Boolean {
         return runCatching {
             val outbounds = org.json.JSONObject(configJson).optJSONArray("outbounds") ?: return false
             for (i in 0 until outbounds.length()) {
                 val ob = outbounds.optJSONObject(i) ?: continue
-                if (ob.optString("type") == "socks" &&
-                    ob.optString("tag") != "byedpi-out" &&
+                if (ob.optString("tag") == targetTag &&
+                    ob.optString("type") == "socks" &&
+                    targetTag != "byedpi-out" &&
                     (ob.optString("server") == "127.0.0.1" || ob.optString("server") == "localhost")
                 ) {
                     return true
