@@ -284,6 +284,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             TAG,
             "Resolved primary node='$effectivePrimaryNodeTag' (usesXray=$primaryUsesXray, xrayMapSize=${primaryXrayMap.size})",
         )
+        logActiveOutboundSummary(migrated, effectivePrimaryNodeTag)
 
         if (Settings.isProMode) {
             userProfile.channels.forEachIndexed { idx, ch ->
@@ -378,6 +379,36 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
             false
         }.getOrDefault(false)
+    }
+
+    private fun logActiveOutboundSummary(configJson: String, targetTag: String) {
+        runCatching {
+            val utcNow = java.time.Instant.now().toString()
+            val outbounds = org.json.JSONObject(configJson).optJSONArray("outbounds") ?: return
+            for (i in 0 until outbounds.length()) {
+                val ob = outbounds.optJSONObject(i) ?: continue
+                if (ob.optString("tag") != targetTag) continue
+                val type = ob.optString("type")
+                val server = ob.optString("server")
+                val port = ob.optInt("server_port", 0)
+                val flow = ob.optString("flow")
+                val tls = ob.optJSONObject("tls")
+                val sni = tls?.optString("server_name").orEmpty()
+                val fp = tls?.optJSONObject("utls")?.optString("fingerprint").orEmpty()
+                val reality = tls?.optJSONObject("reality")
+                val realityEnabled = reality?.optBoolean("enabled", false) == true
+                val pbk = reality?.optString("public_key").orEmpty()
+                val sid = reality?.optString("short_id").orEmpty()
+                val transport = ob.optJSONObject("transport")?.optString("type").orEmpty()
+                com.undercover.vpn.utils.AppLogBuffer.i(
+                    TAG,
+                    "Outbound diag: utc=$utcNow type=$type server=$server:$port flow=$flow " +
+                        "transport=$transport sni=$sni fp=$fp reality=$realityEnabled " +
+                        "pbk=${pbk.take(6)}(${pbk.length}) sidLen=${sid.length}",
+                )
+                return
+            }
+        }
     }
 
     override fun serviceStop() {

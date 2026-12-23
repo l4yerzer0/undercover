@@ -179,6 +179,7 @@ object XrayManager {
 
             val configFile = File(context.cacheDir, "xray-active.json")
             configFile.writeText(xrayJson)
+            logXrayOutboundSummary(xrayJson)
 
             Log.i(TAG, "Starting xray-core from ${binary.absolutePath}")
             val proc = ProcessBuilder(binary.absolutePath, "run", "-c", configFile.absolutePath)
@@ -320,6 +321,40 @@ object XrayManager {
             Log.i(TAG, "Stopped xray-core")
         } catch (e: Exception) {
             Log.w(TAG, "Failed to stop xray-core", e)
+        }
+    }
+
+    private fun logXrayOutboundSummary(xrayJson: String) {
+        runCatching {
+            val root = org.json.JSONObject(xrayJson)
+            val outbounds = root.optJSONArray("outbounds") ?: return
+            for (i in 0 until outbounds.length()) {
+                val ob = outbounds.optJSONObject(i) ?: continue
+                val proto = ob.optString("protocol")
+                if (proto == "freedom" || proto == "blackhole" || proto == "dns") continue
+                val vnext = ob.optJSONObject("settings")?.optJSONArray("vnext")?.optJSONObject(0)
+                val server = vnext?.optString("address").orEmpty()
+                val port = vnext?.optInt("port", 0) ?: 0
+                val stream = ob.optJSONObject("streamSettings")
+                val network = stream?.optString("network").orEmpty()
+                val security = stream?.optString("security").orEmpty()
+                val reality = stream?.optJSONObject("realitySettings")
+                val sni = reality?.optString("serverName")?.ifEmpty { null }
+                    ?: stream?.optJSONObject("tlsSettings")?.optString("serverName").orEmpty()
+                val fp = reality?.optString("fingerprint")?.ifEmpty { null }
+                    ?: stream?.optJSONObject("tlsSettings")?.optString("fingerprint").orEmpty()
+                val pbk = reality?.optString("publicKey").orEmpty()
+                val sid = reality?.optString("shortId").orEmpty()
+                val xhttp = stream?.optJSONObject("xhttpSettings")
+                val xhttpMode = xhttp?.optString("mode").orEmpty()
+                val hasFinalmask = stream?.has("finalmask") == true
+                com.undercover.vpn.utils.AppLogBuffer.i(
+                    TAG,
+                    "Xray diag: proto=$proto server=$server:$port net=$network sec=$security " +
+                        "sni=$sni fp=$fp pbk=${pbk.take(6)}(${pbk.length}) sidLen=${sid.length} " +
+                        "xhttpMode=$xhttpMode finalmask=$hasFinalmask",
+                )
+            }
         }
     }
 }
