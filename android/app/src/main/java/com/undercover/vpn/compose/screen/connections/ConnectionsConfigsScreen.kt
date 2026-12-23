@@ -155,9 +155,11 @@ fun ConnectionsConfigsScreen(
             .background(MaterialTheme.colorScheme.background),
     ) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                horizontal = 20.dp,
+                vertical = 16.dp,
+            ),
         ) {
             item {
                 Spacer(modifier = Modifier.height(32.dp))

@@ -164,30 +164,31 @@ fun RoutingScreen(navController: NavController) {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 20.dp),
         ) {
             Spacer(modifier = Modifier.height(24.dp))
 
             // Top Header Row
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable { navController.navigateUp() },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable { navController.navigateUp() }
+                        .padding(end = 12.dp),
                 ) {
-                    IconButton(
-                        onClick = { navController.navigateUp() },
-                        modifier = Modifier.size(24.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.content_description_back),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.content_description_back),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "BACK // ROUTING",
@@ -203,7 +204,7 @@ fun RoutingScreen(navController: NavController) {
                 )
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             // Title Block
             Text(
@@ -312,7 +313,12 @@ fun RoutingScreen(navController: NavController) {
 
             DossierNavRow(
                 title = "Выбрать приложения напрямую (DIRECT)",
-                subtitle = if (directAppsCount > 0) "Выбрано приложений: $directAppsCount" else "Нажмите, чтобы исключить приложения из VPN",
+                subtitle = when {
+                    directRuApps && directAppsCount > 0 -> "Вручную: $directAppsCount + авто-база RU"
+                    directRuApps -> "Активна авто-база RU · нажмите, чтобы посмотреть или добавить вручную"
+                    directAppsCount > 0 -> "Выбрано приложений: $directAppsCount"
+                    else -> "Нажмите, чтобы исключить приложения из VPN"
+                },
                 onClick = {
                     navController.navigate("settings/routing/apps/${RoutingSection.DIRECT.name}")
                 },
@@ -430,7 +436,7 @@ fun RoutingScreen(navController: NavController) {
                 },
             )
 
-            Spacer(modifier = Modifier.height(64.dp))
+            Spacer(modifier = Modifier.height(32.dp))
         }
     }
 
@@ -796,7 +802,7 @@ private fun CustomDomainsDialog(
 
 @Composable
 private fun DossierSectionTitle(title: String) {
-    Spacer(modifier = Modifier.height(32.dp))
+    Spacer(modifier = Modifier.height(28.dp))
     Text(
         text = title,
         style = MaterialTheme.typography.labelSmall,
@@ -807,9 +813,8 @@ private fun DossierSectionTitle(title: String) {
         modifier = Modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)),
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)),
     )
-    Spacer(modifier = Modifier.height(4.dp))
 }
 
 @Composable
@@ -822,6 +827,7 @@ private fun DossierToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -833,10 +839,10 @@ private fun DossierToggleRow(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
             )
         }
@@ -850,7 +856,7 @@ private fun DossierToggleRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)),
     )
 }
 
@@ -863,6 +869,7 @@ private fun DossierNavRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onClick() }
             .padding(vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -874,13 +881,14 @@ private fun DossierNavRow(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
             )
         }
+        Spacer(modifier = Modifier.width(16.dp))
         Text(
             text = "→",
             style = MaterialTheme.typography.bodyLarge,
@@ -891,6 +899,6 @@ private fun DossierNavRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)),
     )
 }

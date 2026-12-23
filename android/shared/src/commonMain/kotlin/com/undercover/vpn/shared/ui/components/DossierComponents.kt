@@ -37,10 +37,11 @@ fun DossierButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .then(if (isOutlined) Modifier.border(1.dp, borderColor) else Modifier)
             .background(bgColor)
             .clickable { onClick() }
-            .padding(vertical = 18.dp, horizontal = 24.dp)
+            .padding(vertical = 14.dp, horizontal = 20.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -207,7 +208,11 @@ fun DossierBottomNav(
         color = MaterialTheme.colorScheme.background,
         tonalElevation = 0.dp
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -217,7 +222,7 @@ fun DossierBottomNav(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items.forEachIndexed { index, item ->
@@ -233,11 +238,12 @@ fun DossierBottomNav(
                         verticalArrangement = Arrangement.Center,
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) { onItemSelected(index) }
-                            .padding(vertical = 4.dp, horizontal = 2.dp)
+                            .padding(vertical = 4.dp, horizontal = 4.dp)
                     ) {
                         if (item.icon != null) {
                             if (item.hasBadge) {

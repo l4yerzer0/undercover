@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -101,9 +102,9 @@ fun SettingsScreen(navController: NavController) {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 20.dp),
         ) {
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             // Header Row (Matches Dashboard Dossier aesthetic)
             Row(
@@ -401,7 +402,7 @@ fun SettingsScreen(navController: NavController) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(64.dp))
+            Spacer(modifier = Modifier.height(32.dp))
         }
     }
 }
@@ -412,10 +413,11 @@ private fun DossierCollapsibleSectionHeader(
     isExpanded: Boolean,
     onToggle: () -> Unit,
 ) {
-    Spacer(modifier = Modifier.height(36.dp))
+    Spacer(modifier = Modifier.height(28.dp))
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 36.dp)
             .clickable { onToggle() }
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -425,7 +427,9 @@ private fun DossierCollapsibleSectionHeader(
             text = title,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            modifier = Modifier.weight(1f),
         )
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = if (isExpanded) "[ − СВЕРНУТЬ ]" else "[ + РАЗВЕРНУТЬ ]",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -443,7 +447,7 @@ private fun DossierCollapsibleSectionHeader(
 
 @Composable
 private fun DossierSectionHeader(title: String) {
-    Spacer(modifier = Modifier.height(36.dp))
+    Spacer(modifier = Modifier.height(28.dp))
     Text(
         text = title,
         style = MaterialTheme.typography.labelSmall,
@@ -469,8 +473,9 @@ private fun DossierSettingRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onClick() }
-            .padding(vertical = 16.dp),
+            .padding(vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -489,6 +494,7 @@ private fun DossierSettingRow(
                 )
             }
         }
+        Spacer(modifier = Modifier.width(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (badgeText != null) {
                 Box(
@@ -531,8 +537,9 @@ private fun DossierSettingToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 16.dp),
+            .padding(vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -551,6 +558,7 @@ private fun DossierSettingToggleRow(
                 )
             }
         }
+        Spacer(modifier = Modifier.width(16.dp))
         DossierSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,

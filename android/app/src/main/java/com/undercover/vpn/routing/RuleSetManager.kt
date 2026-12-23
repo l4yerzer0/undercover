@@ -34,6 +34,10 @@ object RuleSetManager {
     const val TAG_GEOSITE_STREAMING = "undercover-geosite-streaming"
     const val TAG_GEOSITE_SOCIAL = "undercover-geosite-social"
 
+    private const val RU_APPS_JSON_FILE = "ru-app-list.json"
+    private const val RU_APPS_JSON_URL =
+        "https://raw.githubusercontent.com/legiz-ru/sb-rule-sets/main/ru-app-list.json"
+
     data class RuleSetSpec(
         val tag: String,
         val fileName: String,
@@ -147,7 +151,10 @@ object RuleSetManager {
                 }
             }
             if (updated > 0) {
+                downloadRuAppListJson()
                 Settings.routingRuleSetsUpdatedAt = System.currentTimeMillis()
+            } else if (!isRuAppListJsonAvailable()) {
+                downloadRuAppListJson()
             }
             if (updated == 0 && lastError != null) {
                 Result.failure(lastError)
@@ -155,6 +162,93 @@ object RuleSetManager {
                 Result.success(updated)
             }
         }
+    }
+
+    private fun ruAppListJsonFile(): File? = dir()?.let { File(it, RU_APPS_JSON_FILE) }
+
+    private fun isRuAppListJsonAvailable(): Boolean {
+        val file = ruAppListJsonFile() ?: return false
+        return file.exists() && file.length() > 0L
+    }
+
+    private fun downloadRuAppListJson(): Boolean {
+        val target = ruAppListJsonFile() ?: return false
+        val tmp = File(target.parentFile, "$RU_APPS_JSON_FILE.tmp")
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL(RU_APPS_JSON_URL)
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Undercover/1.0")
+                useCaches = false
+            }
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                throw IllegalStateException("HTTP ${conn.responseCode} for $RU_APPS_JSON_FILE")
+            }
+            conn.inputStream.use { input ->
+                tmp.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            if (tmp.length() <= 0L) {
+                tmp.delete()
+                return false
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            Log.i(TAG, "Updated $RU_APPS_JSON_FILE (${target.length()} bytes)")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update $RU_APPS_JSON_FILE: ${e.message}")
+            false
+        } finally {
+            conn?.disconnect()
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+
+    /**
+     * Returns package names covered by the updatable `ru-app-list` rule-set.
+     * Falls back to [RoutingConfig.FALLBACK_RU_APPS] if the JSON list has not been fetched yet.
+     */
+    suspend fun getRuAppPackages(allowNetworkFetch: Boolean = true): Set<String> = withContext(Dispatchers.IO) {
+        val file = ruAppListJsonFile()
+        if (file != null && file.exists() && file.length() > 0L) {
+            val parsed = runCatching { parseRuAppPackagesJson(file.readText()) }.getOrDefault(emptySet())
+            if (parsed.isNotEmpty()) return@withContext parsed
+        }
+        if (allowNetworkFetch && downloadRuAppListJson() && file != null && file.exists()) {
+            val parsed = runCatching { parseRuAppPackagesJson(file.readText()) }.getOrDefault(emptySet())
+            if (parsed.isNotEmpty()) return@withContext parsed
+        }
+        RoutingConfig.FALLBACK_RU_APPS.toSet()
+    }
+
+    internal fun parseRuAppPackagesJson(json: String): Set<String> {
+        if (json.isBlank()) return emptySet()
+        val root = org.json.JSONObject(json)
+        val rules = root.optJSONArray("rules") ?: return emptySet()
+        val result = LinkedHashSet<String>()
+        for (i in 0 until rules.length()) {
+            val rule = rules.optJSONObject(i) ?: continue
+            val pkgVal = rule.opt("package_name") ?: continue
+            when (pkgVal) {
+                is String -> if (pkgVal.isNotBlank()) result.add(pkgVal.trim())
+                is org.json.JSONArray -> {
+                    for (j in 0 until pkgVal.length()) {
+                        val pkg = pkgVal.optString(j)
+                        if (pkg.isNotBlank()) result.add(pkg.trim())
+                    }
+                }
+            }
+        }
+        return result
     }
 
     private fun downloadSpec(spec: RuleSetSpec): Boolean {

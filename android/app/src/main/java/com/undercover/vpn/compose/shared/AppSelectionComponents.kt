@@ -28,6 +28,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import com.undercover.vpn.shared.ui.components.DossierSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -149,6 +150,9 @@ fun AppSelectionCard(
     packageCache: PackageCache,
     selected: Boolean,
     onToggle: (Boolean) -> Unit,
+    badgeText: String? = null,
+    switchEnabled: Boolean = true,
+    onDisabledClick: (() -> Unit)? = null,
     enableCopyActions: Boolean = true,
     onCopyLabel: (() -> Unit)? = null,
     onCopyPackage: (() -> Unit)? = null,
@@ -157,20 +161,27 @@ fun AppSelectionCard(
     var showContextMenu by remember { mutableStateOf(false) }
     var showCopyMenu by remember { mutableStateOf(false) }
     val cardShape = MaterialTheme.shapes.medium
+    val handleCardClick: () -> Unit = {
+        if (switchEnabled) {
+            onToggle(!selected)
+        } else {
+            onDisabledClick?.invoke()
+        }
+    }
     val cardModifier =
         if (enableCopyActions) {
             Modifier
                 .fillMaxWidth()
                 .clip(cardShape)
                 .combinedClickable(
-                    onClick = { onToggle(!selected) },
+                    onClick = handleCardClick,
                     onLongClick = { showContextMenu = true },
                 )
         } else {
             Modifier
                 .fillMaxWidth()
                 .clip(cardShape)
-                .clickable { onToggle(!selected) }
+                .clickable(onClick = handleCardClick)
         }
 
     Box {
@@ -195,12 +206,32 @@ fun AppSelectionCard(
                 Column(
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(
-                        text = packageCache.applicationLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = packageCache.applicationLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (!badgeText.isNullOrBlank()) {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraSmall,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = "${packageCache.packageName} (${packageCache.uid})",
                         style = MaterialTheme.typography.bodySmall,
@@ -210,7 +241,14 @@ fun AppSelectionCard(
                 }
                 com.undercover.vpn.shared.ui.components.DossierSwitch(
                     checked = selected,
-                    onCheckedChange = { onToggle(it) },
+                    onCheckedChange = {
+                        if (switchEnabled) {
+                            onToggle(it)
+                        } else {
+                            onDisabledClick?.invoke()
+                        }
+                    },
+                    enabled = switchEnabled,
                 )
             }
         }

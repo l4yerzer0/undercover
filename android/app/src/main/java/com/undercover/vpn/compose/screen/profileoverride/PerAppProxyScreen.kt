@@ -99,7 +99,13 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipFile
 
-private data class LoadResult(val proxyMode: Int, val packages: List<PackageCache>, val selectedUids: Set<Int>)
+private data class LoadResult(
+    val proxyMode: Int,
+    val packages: List<PackageCache>,
+    val selectedUids: Set<Int>,
+    val autoDirectUids: Set<Int> = emptySet(),
+    val ruAppsAutoEnabled: Boolean = false,
+)
 
 private data class ScanProgress(val current: Int, val max: Int)
 
@@ -139,6 +145,8 @@ fun PerAppProxyScreen(
     var displayPackages by remember { mutableStateOf<List<PackageCache>>(emptyList()) }
     var currentPackages by remember { mutableStateOf<List<PackageCache>>(emptyList()) }
     var selectedUids by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var autoDirectUids by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var ruAppsAutoEnabled by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
 
     var isSearchActive by remember { mutableStateOf(false) }
@@ -168,7 +176,7 @@ fun PerAppProxyScreen(
         displayPackages =
             buildDisplayPackages(
                 packages = packages,
-                selectedUids = selectedUids,
+                selectedUids = selectedUids + autoDirectUids,
                 selectedFirst = true,
                 hideSystemApps = hideSystemApps,
                 hideOfflineApps = hideOfflineApps,
@@ -292,7 +300,29 @@ fun PerAppProxyScreen(
                                 null
                             }
                         }.toSet()
-                    LoadResult(mode, packageCaches, selectedUidSet)
+                    val isRuAutoActive = section == RoutingSection.DIRECT &&
+                        channelId == null &&
+                        runCatching { com.undercover.vpn.database.UserProfileManager.getActiveProfile().routingDirectRuApps }
+                            .getOrDefault(Settings.routingDirectRuApps)
+                    val autoDirectUidSet = if (isRuAutoActive) {
+                        val ruPackages = com.undercover.vpn.routing.RuleSetManager.getRuAppPackages(allowNetworkFetch = true)
+                        packageCaches.mapNotNull { packageCache ->
+                            if (ruPackages.contains(packageCache.packageName)) {
+                                packageCache.uid
+                            } else {
+                                null
+                            }
+                        }.toSet()
+                    } else {
+                        emptySet()
+                    }
+                    LoadResult(
+                        proxyMode = mode,
+                        packages = packageCaches,
+                        selectedUids = selectedUidSet,
+                        autoDirectUids = autoDirectUidSet,
+                        ruAppsAutoEnabled = isRuAutoActive,
+                    )
                 } catch (_: PrivilegedAccessRequiredException) {
                     null
                 }
@@ -309,6 +339,8 @@ fun PerAppProxyScreen(
         proxyMode = loadResult.proxyMode
         packages = loadResult.packages
         selectedUids = loadResult.selectedUids
+        autoDirectUids = loadResult.autoDirectUids
+        ruAppsAutoEnabled = loadResult.ruAppsAutoEnabled
         applyFilter()
         updateCurrentPackages(searchQuery)
         isLoading = false
@@ -388,7 +420,10 @@ fun PerAppProxyScreen(
                         applyFilter()
                     },
                     onSelectAll = {
-                        val newSelected = currentPackages.map { it.uid }.toSet()
+                        val newSelected = currentPackages
+                            .map { it.uid }
+                            .filterNot { it in autoDirectUids }
+                            .toSet()
                         postSaveSelectedApplications(newSelected)
                     },
                     onDeselectAll = {
@@ -465,7 +500,9 @@ fun PerAppProxyScreen(
         ) {
             Text(
                 text =
-                if (proxyMode == Settings.PER_APP_PROXY_INCLUDE) {
+                if (ruAppsAutoEnabled) {
+                    "Включено «Российские приложения напрямую»: отмеченные «RU · авто» уже идут в обход VPN (${autoDirectUids.size} шт.). Отключить их можно переключателем на экране маршрутизации."
+                } else if (proxyMode == Settings.PER_APP_PROXY_INCLUDE) {
                     stringResource(R.string.per_app_proxy_mode_include_description)
                 } else {
                     stringResource(R.string.per_app_proxy_mode_exclude_description)
@@ -534,10 +571,21 @@ fun PerAppProxyScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(currentPackages, key = { it.packageName }) { packageCache ->
+                val isAutoDirect = autoDirectUids.contains(packageCache.uid)
+                val isManualSelected = selectedUids.contains(packageCache.uid)
                 AppSelectionCard(
                     packageCache = packageCache,
-                    selected = selectedUids.contains(packageCache.uid),
+                    selected = isManualSelected || isAutoDirect,
                     onToggle = { selected -> toggleSelection(packageCache, selected) },
+                    badgeText = if (isAutoDirect) "RU · авто" else null,
+                    switchEnabled = !isAutoDirect,
+                    onDisabledClick = {
+                        Toast.makeText(
+                            context,
+                            "Включено через «Российские приложения напрямую»",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
                     onCopyLabel = { clipboardText = packageCache.applicationLabel },
                     onCopyPackage = { clipboardText = packageCache.packageName },
                     onCopyUid = { clipboardText = packageCache.uid.toString() },
