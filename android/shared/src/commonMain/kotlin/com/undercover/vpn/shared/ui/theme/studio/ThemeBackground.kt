@@ -1,14 +1,17 @@
 package com.undercover.vpn.shared.ui.theme.studio
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -21,6 +24,7 @@ fun ThemeBackground(
     val endColor = ThemeColorUtils.parseColor(spec.background.gradientEndHex, baseColor)
     val patternColor = ThemeColorUtils.parseColor(spec.palette.onBackground)
         .copy(alpha = spec.background.patternAlpha.coerceIn(0f, 0.25f))
+    val wallpaper = LocalThemeBackgroundImage.current
 
     val bgModifier = when (spec.background.mode) {
         BackgroundMode.GRADIENT -> modifier.background(
@@ -30,6 +34,23 @@ fun ThemeBackground(
     }
 
     Box(modifier = bgModifier) {
+        if (wallpaper != null && spec.background.imagePath.isNotBlank()) {
+            val blurDp = spec.background.imageBlurDp.coerceIn(0f, 24f).dp
+            Image(
+                bitmap = wallpaper,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (blurDp > 0.dp) Modifier.blur(blurDp) else Modifier),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(baseColor.copy(alpha = spec.background.imageDimAlpha.coerceIn(0f, 0.9f))),
+            )
+        }
+
         when (spec.background.mode) {
             BackgroundMode.DOT_GRID -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {

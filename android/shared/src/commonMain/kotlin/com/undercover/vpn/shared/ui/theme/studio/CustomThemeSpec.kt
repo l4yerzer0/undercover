@@ -2,6 +2,8 @@ package com.undercover.vpn.shared.ui.theme.studio
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.font.FontFamily
 import kotlinx.serialization.Serializable
 import kotlin.math.max
 import kotlin.math.min
@@ -13,6 +15,7 @@ enum class FontChoice {
     MONO,
     SANS,
     SYSTEM,
+    CUSTOM,
 }
 
 @Serializable
@@ -89,6 +92,7 @@ data class ThemeTypographySpec(
     val fontScale: Float = 1.0f,
     val letterSpacingScale: Float = 1.0f,
     val uppercaseHeaders: Boolean = true,
+    val customFontPath: String = "",
 )
 
 @Serializable
@@ -114,6 +118,9 @@ data class ThemeBackgroundSpec(
     val gradientEndHex: String = "#18181D",
     val patternAlpha: Float = 0.08f,
     val cardOpacity: Float = 1.0f,
+    val imagePath: String = "",
+    val imageDimAlpha: Float = 0.45f,
+    val imageBlurDp: Float = 0f,
 )
 
 @Serializable
@@ -166,6 +173,8 @@ data class CustomThemeSpec(
             gradientEndHex = ThemeColorUtils.normalizeHex(background.gradientEndHex, palette.surfaceContainer),
             patternAlpha = background.patternAlpha.coerceIn(0f, 0.25f),
             cardOpacity = background.cardOpacity.coerceIn(0.65f, 1.0f),
+            imageDimAlpha = background.imageDimAlpha.coerceIn(0.0f, 0.9f),
+            imageBlurDp = background.imageBlurDp.coerceIn(0f, 24f),
         ),
     )
 }
@@ -260,3 +269,5 @@ object ThemeColorUtils {
 }
 
 val LocalThemeSpec = staticCompositionLocalOf { ThemePresets.DossierDark }
+val LocalCustomFontFamily = staticCompositionLocalOf<FontFamily?> { null }
+val LocalThemeBackgroundImage = staticCompositionLocalOf<ImageBitmap?> { null }

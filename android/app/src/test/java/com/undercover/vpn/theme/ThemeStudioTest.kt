@@ -6,6 +6,7 @@ import com.undercover.vpn.shared.ui.theme.studio.BottomNavStyle
 import com.undercover.vpn.shared.ui.theme.studio.SwitchStyle
 import com.undercover.vpn.shared.ui.theme.studio.ThemeColorUtils
 import com.undercover.vpn.shared.ui.theme.studio.ThemePresets
+import com.undercover.vpn.shared.ui.theme.studio.ThemeShareLink
 import com.undercover.vpn.shared.ui.theme.studio.ThemeSpecCodec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -92,5 +93,28 @@ class ThemeStudioTest {
         assertTrue(btnContrast > 10.0)
         assertNull(ThemeSpecCodec.fromJson("{broken json"))
         assertEquals(Color(0xFF8FE3B0), ThemeColorUtils.parseColor("#8fe3b0"))
+    }
+
+    @Test
+    fun shareLinkEncodesDecodesAndStripsLocalPaths() {
+        val localSpec = ThemePresets.MidnightGlass.copy(
+            name = "Shared Glass",
+            typography = ThemePresets.MidnightGlass.typography.copy(customFontPath = "/data/user/0/font.ttf"),
+            background = ThemePresets.MidnightGlass.background.copy(
+                imagePath = "/data/user/0/wallpaper.jpg",
+                imageDimAlpha = 0.6f,
+                imageBlurDp = 12f,
+            ),
+        )
+        val link = ThemeShareLink.encode(localSpec)
+        assertTrue(link.startsWith("undercover://theme?data="))
+        val decoded = ThemeShareLink.decode(link)
+        assertNotNull(decoded)
+        assertEquals("Shared Glass", decoded!!.name)
+        assertEquals("", decoded.typography.customFontPath)
+        assertEquals("", decoded.background.imagePath)
+        assertEquals(0.6f, decoded.background.imageDimAlpha, 0.001f)
+        assertEquals(12f, decoded.background.imageBlurDp, 0.001f)
+        assertNull(ThemeShareLink.decode("undercover://theme?data=!!!invalid!!!"))
     }
 }

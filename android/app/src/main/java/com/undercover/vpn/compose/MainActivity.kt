@@ -259,7 +259,17 @@ class MainActivity :
             } else {
                 com.undercover.vpn.shared.ui.theme.studio.ThemePresets.DossierLight
             }
-            com.undercover.vpn.shared.ui.theme.DossierTheme(spec = activeSpec) {
+            val customFontFamily = remember(activeSpec.typography.customFontPath) {
+                com.undercover.vpn.utils.ThemeAssetLoader.loadFontFamily(activeSpec.typography.customFontPath)
+            }
+            val backgroundImage = remember(activeSpec.background.imagePath) {
+                com.undercover.vpn.utils.ThemeAssetLoader.loadBackgroundImage(activeSpec.background.imagePath)
+            }
+            com.undercover.vpn.shared.ui.theme.DossierTheme(
+                spec = activeSpec,
+                customFontFamily = customFontFamily,
+                backgroundImage = backgroundImage,
+            ) {
                 SFAApp()
             }
         }
@@ -281,6 +291,17 @@ class MainActivity :
         val uriString = intent.dataString ?: uri.toString()
         if (intent.action == Action.OPEN_URL) {
             launchCustomTab(uriString)
+            return
+        }
+        if (uri.scheme == "undercover" && uri.host == "theme") {
+            val parsed = com.undercover.vpn.shared.ui.theme.studio.ThemeShareLink.decode(uriString)
+            if (parsed != null) {
+                com.undercover.vpn.database.ThemeState.saveCustomTheme(parsed)
+                com.undercover.vpn.database.ThemeState.applyCustomTheme(parsed)
+                Toast.makeText(this, "Тема «${parsed.name}» импортирована и применена", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Не удалось прочитать ссылку на тему", Toast.LENGTH_SHORT).show()
+            }
             return
         }
         if ((uri.scheme == "sing-box" || uri.scheme == "undercover") && (uri.host == "import-remote-profile" || uri.host == "import")) {

@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,8 +85,10 @@ import com.undercover.vpn.shared.ui.theme.studio.FontChoice
 import com.undercover.vpn.shared.ui.theme.studio.ThemeBackground
 import com.undercover.vpn.shared.ui.theme.studio.ThemeColorUtils
 import com.undercover.vpn.shared.ui.theme.studio.ThemePresets
+import com.undercover.vpn.shared.ui.theme.studio.ThemeShareLink
 import com.undercover.vpn.shared.ui.theme.studio.ThemeSpecCodec
 import com.undercover.vpn.shared.ui.theme.studio.SwitchStyle
+import com.undercover.vpn.utils.ThemeAssetLoader
 import kotlin.math.roundToInt
 
 private val STUDIO_SWATCHES = listOf(
@@ -133,6 +137,42 @@ fun ThemeStudioScreen(navController: NavController) {
     }
 
     var draft by remember { mutableStateOf(initialSpec) }
+    val draftCustomFont = remember(draft.typography.customFontPath) {
+        ThemeAssetLoader.loadFontFamily(draft.typography.customFontPath)
+    }
+    val draftWallpaper = remember(draft.background.imagePath) {
+        ThemeAssetLoader.loadBackgroundImage(draft.background.imagePath)
+    }
+    val fontPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val savedPath = ThemeAssetLoader.importFont(context, uri)
+            if (savedPath != null) {
+                draft = draft.copy(
+                    typography = draft.typography.copy(
+                        headingFont = FontChoice.CUSTOM,
+                        bodyFont = FontChoice.CUSTOM,
+                        customFontPath = savedPath,
+                    ),
+                )
+                Toast.makeText(context, "Шрифт загружен", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Не удалось загрузить файл шрифта (нужен TTF/OTF)", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val savedPath = ThemeAssetLoader.importWallpaper(context, uri)
+            if (savedPath != null) {
+                draft = draft.copy(
+                    background = draft.background.copy(imagePath = savedPath),
+                )
+                Toast.makeText(context, "Обои установлены", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Не удалось загрузить изображение", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     var selectedTab by remember { mutableIntStateOf(0) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
@@ -232,6 +272,17 @@ fun ThemeStudioScreen(navController: NavController) {
                     onDismissRequest = { showOverflowMenu = false },
                 ) {
                     DropdownMenuItem(
+                        text = { Text("Поделиться ссылкой (undercover://)") },
+                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                        onClick = {
+                            showOverflowMenu = false
+                            val link = ThemeShareLink.encode(draft)
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Undercover Theme Link", link))
+                            Toast.makeText(context, "Ссылка на тему скопирована", Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                    DropdownMenuItem(
                         text = { Text("Экспортировать JSON") },
                         leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
                         onClick = {
@@ -279,7 +330,11 @@ fun ThemeStudioScreen(navController: NavController) {
                 .padding(horizontal = 20.dp),
         ) {
             // Live Preview Card rendered inside the draft theme itself!
-            DossierTheme(spec = draft) {
+            DossierTheme(
+                spec = draft,
+                customFontFamily = draftCustomFont,
+                backgroundImage = draftWallpaper,
+            ) {
                 LiveThemePreviewCard(spec = draft)
             }
 
@@ -512,6 +567,34 @@ fun ThemeStudioScreen(navController: NavController) {
                         checked = draft.typography.uppercaseHeaders,
                         onCheckedChange = { draft = draft.copy(typography = draft.typography.copy(uppercaseHeaders = it)) },
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            onClick = { fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream")) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(if (draft.typography.customFontPath.isBlank()) "Выбрать TTF/OTF шрифт" else "Сменить свой шрифт")
+                        }
+                        if (draft.typography.customFontPath.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    draft = draft.copy(
+                                        typography = draft.typography.copy(
+                                            customFontPath = "",
+                                            headingFont = FontChoice.SERIF,
+                                            bodyFont = FontChoice.MONO,
+                                        ),
+                                    )
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Убрать")
+                            }
+                        }
+                    }
                 }
 
                 StudioTab.CONTROLS -> {
@@ -650,6 +733,44 @@ fun ThemeStudioScreen(navController: NavController) {
                         valueRange = 16f..40f,
                         onValueChange = { draft = draft.copy(layout = draft.layout.copy(sectionSpacingDp = it)) },
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            onClick = { wallpaperPickerLauncher.launch("image/*") },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(if (draft.background.imagePath.isBlank()) "Выбрать фоновое изображение" else "Сменить обои")
+                        }
+                        if (draft.background.imagePath.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    draft = draft.copy(background = draft.background.copy(imagePath = ""))
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Убрать")
+                            }
+                        }
+                    }
+                    if (draft.background.imagePath.isNotBlank()) {
+                        StudioSlider(
+                            label = "Затемнение обоев",
+                            valueText = "${(draft.background.imageDimAlpha * 100).roundToInt()}%",
+                            value = draft.background.imageDimAlpha,
+                            valueRange = 0f..0.9f,
+                            onValueChange = { draft = draft.copy(background = draft.background.copy(imageDimAlpha = it)) },
+                        )
+                        StudioSlider(
+                            label = "Размытие обоев (Blur)",
+                            valueText = "${draft.background.imageBlurDp.roundToInt()} dp",
+                            value = draft.background.imageBlurDp,
+                            valueRange = 0f..24f,
+                            onValueChange = { draft = draft.copy(background = draft.background.copy(imageBlurDp = it)) },
+                        )
+                    }
                 }
             }
 

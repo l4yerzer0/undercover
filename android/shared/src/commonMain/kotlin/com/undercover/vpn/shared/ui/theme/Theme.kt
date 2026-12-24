@@ -11,6 +11,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -18,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.undercover.vpn.shared.ui.theme.studio.CustomThemeSpec
 import com.undercover.vpn.shared.ui.theme.studio.FontChoice
+import com.undercover.vpn.shared.ui.theme.studio.LocalCustomFontFamily
+import com.undercover.vpn.shared.ui.theme.studio.LocalThemeBackgroundImage
 import com.undercover.vpn.shared.ui.theme.studio.LocalThemeSpec
 import com.undercover.vpn.shared.ui.theme.studio.ThemeColorUtils
 import com.undercover.vpn.shared.ui.theme.studio.ThemePresets
@@ -36,6 +39,7 @@ private fun resolveFontFamily(choice: FontChoice): FontFamily = when (choice) {
     FontChoice.MONO -> DossierMono
     FontChoice.SANS -> DossierSans
     FontChoice.SYSTEM -> FontFamily.Default
+    FontChoice.CUSTOM -> LocalCustomFontFamily.current ?: DossierSans
 }
 
 fun buildShapesFromSpec(spec: CustomThemeSpec): Shapes {
@@ -229,10 +233,16 @@ fun DossierTheme(
 @Composable
 fun DossierTheme(
     spec: CustomThemeSpec,
+    customFontFamily: FontFamily? = LocalCustomFontFamily.current,
+    backgroundImage: ImageBitmap? = LocalThemeBackgroundImage.current,
     content: @Composable () -> Unit,
 ) {
     val safeSpec = spec.clamped()
-    CompositionLocalProvider(LocalThemeSpec provides safeSpec) {
+    CompositionLocalProvider(
+        LocalThemeSpec provides safeSpec,
+        LocalCustomFontFamily provides customFontFamily,
+        LocalThemeBackgroundImage provides backgroundImage,
+    ) {
         MaterialTheme(
             colorScheme = buildColorSchemeFromSpec(safeSpec),
             typography = buildTypographyFromSpec(safeSpec),
