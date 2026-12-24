@@ -43,6 +43,42 @@ class RuleSetManagerTest {
     }
 
     @Test
+    fun parsesNestedLogicalRuAppPackagesFromRuleSetJson() {
+        val json = """
+            {
+              "version": 1,
+              "rules": [
+                {
+                  "type": "logical",
+                  "mode": "or",
+                  "rules": [
+                    {
+                      "package_name": [
+                        "ru.mts.mymts",
+                        "com.programmisty.emiasapp"
+                      ]
+                    },
+                    {
+                      "package_name": "ru.gazprombank.android.mobilebank.app"
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = RuleSetManager.parseRuAppPackagesJson(json)
+        assertEquals(
+            setOf(
+                "ru.mts.mymts",
+                "com.programmisty.emiasapp",
+                "ru.gazprombank.android.mobilebank.app",
+            ),
+            result,
+        )
+    }
+
+    @Test
     fun returnsEmptySetForBlankOrMissingRules() {
         assertTrue(RuleSetManager.parseRuAppPackagesJson("").isEmpty())
         assertTrue(RuleSetManager.parseRuAppPackagesJson("{}").isEmpty())
