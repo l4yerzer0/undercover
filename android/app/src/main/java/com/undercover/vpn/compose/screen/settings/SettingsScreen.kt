@@ -381,18 +381,6 @@ fun SettingsScreen(navController: NavController) {
                         onClick = { navController.navigate("settings/core") },
                     )
 
-                    var allowBypass by remember { mutableStateOf(Settings.allowBypass) }
-
-                    DossierSettingToggleRow(
-                        title = stringResource(R.string.allow_bypass),
-                        subtitle = "Разрешить спец. приложениям обходить туннель напрямую в сеть",
-                        checked = allowBypass,
-                        onCheckedChange = { checked ->
-                            allowBypass = checked
-                            Settings.allowBypass = checked
-                        },
-                    )
-
                     DossierSettingRow(
                         title = stringResource(R.string.crash_report),
                         subtitle = "Журнал неожиданных падений",
