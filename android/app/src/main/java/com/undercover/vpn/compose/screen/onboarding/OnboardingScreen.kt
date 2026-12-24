@@ -54,6 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.undercover.vpn.R
+import com.undercover.vpn.bg.RootEnvironmentManager
+import com.undercover.vpn.bg.RootEnvironmentStatus
+import com.undercover.vpn.bg.RootModuleSpec
 import com.undercover.vpn.compose.component.qr.QRScanSheet
 import com.undercover.vpn.compose.screen.configuration.ProfileImportHandler
 import com.undercover.vpn.compose.screen.qrscan.QRScanResult
@@ -61,6 +64,15 @@ import com.undercover.vpn.shared.ui.components.DossierButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private enum class OnboardingSlide {
+    INTRO,
+    MANIFEST,
+    PERMISSIONS,
+    ROOT_SETUP,
+    MODE,
+    IMPORT,
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -70,10 +82,27 @@ fun OnboardingScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val pagerState = rememberPagerState(pageCount = { 5 })
+    val hasRootHint = remember { RootEnvironmentManager.detectRootSilently(context) }
+    val slides = remember(hasRootHint) {
+        buildList {
+            add(OnboardingSlide.INTRO)
+            add(OnboardingSlide.MANIFEST)
+            add(OnboardingSlide.PERMISSIONS)
+            if (hasRootHint) add(OnboardingSlide.ROOT_SETUP)
+            add(OnboardingSlide.MODE)
+            add(OnboardingSlide.IMPORT)
+        }
+    }
+    val pagerState = rememberPagerState(pageCount = { slides.size })
     val importHandler = remember { ProfileImportHandler(context) }
     var showQRScanSheet by remember { mutableStateOf(false) }
     val isProMode by com.undercover.vpn.database.AppModeState.isProFlow.collectAsState()
+
+    // Root setup states (used only when hasRootHint == true)
+    var rootStatus by remember { mutableStateOf<RootEnvironmentStatus?>(null) }
+    var isRootBusy by remember { mutableStateOf(false) }
+    var rootLog by remember { mutableStateOf<String?>(null) }
+    var rootNeedsReboot by remember { mutableStateOf(false) }
 
     // Permission tracking states
     var isVpnGranted by remember { mutableStateOf(VpnService.prepare(context) == null) }
@@ -171,8 +200,8 @@ fun OnboardingScreen(
                 .weight(1f)
                 .fillMaxWidth(),
         ) { page ->
-            when (page) {
-                0 -> {
+            when (slides[page]) {
+                OnboardingSlide.INTRO -> {
                     // Screen 1: Intro / Redacted
                     Column(
                         modifier = Modifier
@@ -202,7 +231,7 @@ fun OnboardingScreen(
                     }
                 }
 
-                1 -> {
+                OnboardingSlide.MANIFEST -> {
                     // Screen 2: "Полностью открытый код. Ноль телеметрии. Безопасность"
                     Column(
                         modifier = Modifier
@@ -264,7 +293,7 @@ fun OnboardingScreen(
                     }
                 }
 
-                2 -> {
+                OnboardingSlide.PERMISSIONS -> {
                     // Screen 3: Permissions Explanation & Granting
                     Column(
                         modifier = Modifier
@@ -382,7 +411,174 @@ fun OnboardingScreen(
                     }
                 }
 
-                3 -> {
+                OnboardingSlide.ROOT_SETUP -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "ROOT // DETECTED",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 2.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Обнаружен Root-доступ",
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "С правами суперпользователя Undercover может скрывать факт VPN и список VPN-приложений от банков и антифрода через системные хуки LSPosed. Без root приложение тоже работает полностью.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        val status = rootStatus
+                        if (status == null || !status.rootGranted) {
+                            OnboardingFeatureCard(
+                                tag = "ЗАЧЕМ ЭТО НУЖНО",
+                                title = "Системная маскировка VPN",
+                                description = "Встроенный модуль LSPosed скрывает интерфейс tun0 и TRANSPORT_VPN на уровне system_server.",
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OnboardingFeatureCard(
+                                tag = "ПОЛНЫЙ КОНТРОЛЬ",
+                                title = "Root-сервис и модули",
+                                description = "После выдачи прав приложение проверит Magisk / KernelSU / APatch, Zygisk и LSPosed и предложит установить недостающие модули.",
+                            )
+                            Spacer(modifier = Modifier.height(18.dp))
+                            DossierButton(
+                                text = if (isRootBusy) "ПРОВЕРКА..." else "ЗАПРОСИТЬ ROOT-ДОСТУП",
+                                isOutlined = false,
+                                onClick = {
+                                    if (!isRootBusy) {
+                                        isRootBusy = true
+                                        rootLog = null
+                                        coroutineScope.launch {
+                                            val granted = RootEnvironmentManager.requestRootAccess()
+                                            if (granted) {
+                                                rootStatus = RootEnvironmentManager.inspectEnvironment(context)
+                                            } else {
+                                                rootLog = "Root-доступ не предоставлен. Можно продолжить без него."
+                                            }
+                                            isRootBusy = false
+                                        }
+                                    }
+                                },
+                            )
+                        } else {
+                            OnboardingPermissionCard(
+                                icon = Icons.Default.Security,
+                                title = "Менеджер: ${status.manager.displayName}",
+                                description = status.managerVersion.ifBlank { "Права суперпользователя активны" },
+                                isGranted = true,
+                                onGrantClick = {},
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OnboardingPermissionCard(
+                                icon = Icons.Default.Lock,
+                                title = "Zygisk",
+                                description = if (status.zygiskActive) "Обнаружен" else "Нужен для работы LSPosed (можно поставить Zygisk Next)",
+                                isGranted = status.zygiskActive,
+                                onGrantClick = {
+                                    if (!isRootBusy && !status.zygiskActive) {
+                                        isRootBusy = true
+                                        rootLog = "Запуск установки Zygisk Next..."
+                                        coroutineScope.launch {
+                                            val res = RootEnvironmentManager.fetchAndInstallLatestModule(
+                                                context = context,
+                                                module = RootModuleSpec.ZYGISK_NEXT,
+                                                manager = status.manager,
+                                                onLog = { msg -> rootLog = msg },
+                                            )
+                                            res.onSuccess {
+                                                rootNeedsReboot = true
+                                                rootLog = it
+                                                rootStatus = RootEnvironmentManager.inspectEnvironment(context)
+                                            }.onFailure { err ->
+                                                rootLog = "Ошибка: ${err.message}"
+                                            }
+                                            isRootBusy = false
+                                        }
+                                    }
+                                },
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OnboardingPermissionCard(
+                                icon = Icons.Default.VpnKey,
+                                title = "LSPosed (API 100/101)",
+                                description = if (status.lsposedInstalled) "Установлен" else "Требуется для активации встроенного модуля скрытия VPN",
+                                isGranted = status.lsposedInstalled,
+                                onGrantClick = {
+                                    if (!isRootBusy && !status.lsposedInstalled) {
+                                        isRootBusy = true
+                                        rootLog = "Запуск установки LSPosed..."
+                                        coroutineScope.launch {
+                                            val res = RootEnvironmentManager.fetchAndInstallLatestModule(
+                                                context = context,
+                                                module = RootModuleSpec.LSPOSED,
+                                                manager = status.manager,
+                                                onLog = { msg -> rootLog = msg },
+                                            )
+                                            res.onSuccess {
+                                                rootNeedsReboot = true
+                                                rootLog = it
+                                                rootStatus = RootEnvironmentManager.inspectEnvironment(context)
+                                            }.onFailure { err ->
+                                                rootLog = "Ошибка: ${err.message}"
+                                            }
+                                            isRootBusy = false
+                                        }
+                                    }
+                                },
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OnboardingPermissionCard(
+                                icon = Icons.Default.Check,
+                                title = "Хук Undercover",
+                                description = if (status.hookActive) "Активен в system_server" else "Включите Undercover в LSPosed и перезагрузите устройство",
+                                isGranted = status.hookActive,
+                                onGrantClick = {},
+                            )
+                            if (rootNeedsReboot) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                DossierButton(
+                                    text = "ПЕРЕЗАГРУЗИТЬ СЕЙЧАС",
+                                    isOutlined = true,
+                                    onClick = {
+                                        coroutineScope.launch { RootEnvironmentManager.rebootDevice() }
+                                    },
+                                )
+                            }
+                        }
+
+                        if (!rootLog.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = rootLog.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+
+                OnboardingSlide.MODE -> {
                     // Screen 4: Mode Selection Screen (Simple vs PRO)
                     Column(
                         modifier = Modifier
@@ -430,7 +626,7 @@ fun OnboardingScreen(
                     }
                 }
 
-                4 -> {
+                OnboardingSlide.IMPORT -> {
                     // Screen 5: Empty Connection Screen (Add First Connection)
                     Column(
                         modifier = Modifier
@@ -471,7 +667,7 @@ fun OnboardingScreen(
         }
 
         // Bottom Controls
-        if (pagerState.currentPage < 4) {
+        if (pagerState.currentPage < slides.lastIndex) {
             // Page Indicator
             Row(
                 modifier = Modifier
@@ -479,7 +675,7 @@ fun OnboardingScreen(
                     .padding(vertical = 20.dp),
                 horizontalArrangement = Arrangement.Center,
             ) {
-                repeat(5) { iteration ->
+                repeat(slides.size) { iteration ->
                     val color = if (pagerState.currentPage == iteration)
                         MaterialTheme.colorScheme.primary
                     else
