@@ -154,18 +154,23 @@ fun DashboardScreen(
         return
     }
 
-    BoxWithConstraints(
-        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+    val themeSpec = com.undercover.vpn.shared.ui.theme.studio.LocalThemeSpec.current
+    com.undercover.vpn.shared.ui.theme.studio.ThemeBackground(
+        modifier = Modifier.fillMaxSize(),
+        spec = themeSpec,
     ) {
-        val isConnected = serviceStatus == Status.Started || serviceStatus == Status.Starting
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = maxHeight)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
         ) {
+            val isConnected = serviceStatus == Status.Started || serviceStatus == Status.Starting
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = maxHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = themeSpec.layout.screenPaddingDp.dp)
+            ) {
             Spacer(modifier = Modifier.height(24.dp))
             
             // Header Row
@@ -620,6 +625,7 @@ fun DashboardScreen(
             
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
     }
 
     val activeNodesForSheet = uiState.profileNodesMap[uiState.selectedProfileId]

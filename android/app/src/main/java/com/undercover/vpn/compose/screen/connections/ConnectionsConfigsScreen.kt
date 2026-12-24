@@ -149,15 +149,15 @@ fun ConnectionsConfigsScreen(
             }
         }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+    val themeSpec = com.undercover.vpn.shared.ui.theme.studio.LocalThemeSpec.current
+    com.undercover.vpn.shared.ui.theme.studio.ThemeBackground(
+        modifier = Modifier.fillMaxSize(),
+        spec = themeSpec,
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                horizontal = 20.dp,
+                horizontal = themeSpec.layout.screenPaddingDp.dp,
                 vertical = 16.dp,
             ),
         ) {

@@ -93,16 +93,16 @@ fun SettingsScreen(navController: NavController) {
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+    val themeSpec = com.undercover.vpn.shared.ui.theme.studio.LocalThemeSpec.current
+    com.undercover.vpn.shared.ui.theme.studio.ThemeBackground(
+        modifier = Modifier.fillMaxSize(),
+        spec = themeSpec,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = themeSpec.layout.screenPaddingDp.dp),
         ) {
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -408,7 +408,13 @@ private fun DossierCollapsibleSectionHeader(
     isExpanded: Boolean,
     onToggle: () -> Unit,
 ) {
-    Spacer(modifier = Modifier.height(28.dp))
+    val spec = com.undercover.vpn.shared.ui.theme.studio.LocalThemeSpec.current
+    val dividerAlpha = when (spec.components.dividerStyle) {
+        com.undercover.vpn.shared.ui.theme.studio.DividerStyle.NONE -> 0f
+        com.undercover.vpn.shared.ui.theme.studio.DividerStyle.HAIRLINE -> (spec.palette.dividerAlpha * 1.4f).coerceIn(0.08f, 0.35f)
+        com.undercover.vpn.shared.ui.theme.studio.DividerStyle.STRONG -> (spec.palette.dividerAlpha * 2.2f).coerceIn(0.25f, 0.55f)
+    }
+    Spacer(modifier = Modifier.height(spec.layout.sectionSpacingDp.dp))
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -419,7 +425,7 @@ private fun DossierCollapsibleSectionHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = title,
+            text = if (spec.typography.uppercaseHeaders) title else title.lowercase().replaceFirstChar { it.uppercase() },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             modifier = Modifier.weight(1f),
@@ -432,29 +438,39 @@ private fun DossierCollapsibleSectionHeader(
         )
     }
     Spacer(modifier = Modifier.height(8.dp))
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)),
-    )
+    if (dividerAlpha > 0f) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = dividerAlpha)),
+        )
+    }
 }
 
 @Composable
 private fun DossierSectionHeader(title: String) {
-    Spacer(modifier = Modifier.height(28.dp))
+    val spec = com.undercover.vpn.shared.ui.theme.studio.LocalThemeSpec.current
+    val dividerAlpha = when (spec.components.dividerStyle) {
+        com.undercover.vpn.shared.ui.theme.studio.DividerStyle.NONE -> 0f
+        com.undercover.vpn.shared.ui.theme.studio.DividerStyle.HAIRLINE -> (spec.palette.dividerAlpha * 1.4f).coerceIn(0.08f, 0.35f)
+        com.undercover.vpn.shared.ui.theme.studio.DividerStyle.STRONG -> (spec.palette.dividerAlpha * 2.2f).coerceIn(0.25f, 0.55f)
+    }
+    Spacer(modifier = Modifier.height(spec.layout.sectionSpacingDp.dp))
     Text(
-        text = title,
+        text = if (spec.typography.uppercaseHeaders) title else title.lowercase().replaceFirstChar { it.uppercase() },
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
     )
     Spacer(modifier = Modifier.height(8.dp))
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)),
-    )
+    if (dividerAlpha > 0f) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = dividerAlpha)),
+        )
+    }
 }
 
 @Composable
@@ -465,12 +481,18 @@ private fun DossierSettingRow(
     badgeColor: Color = MaterialTheme.colorScheme.primary,
     onClick: () -> Unit,
 ) {
+    val spec = com.undercover.vpn.shared.ui.theme.studio.LocalThemeSpec.current
+    val dividerAlpha = when (spec.components.dividerStyle) {
+        com.undercover.vpn.shared.ui.theme.studio.DividerStyle.NONE -> 0f
+        com.undercover.vpn.shared.ui.theme.studio.DividerStyle.HAIRLINE -> spec.palette.dividerAlpha.coerceIn(0.08f, 0.25f)
+        com.undercover.vpn.shared.ui.theme.studio.DividerStyle.STRONG -> (spec.palette.dividerAlpha * 2f).coerceIn(0.22f, 0.5f)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clickable { onClick() }
-            .padding(vertical = 14.dp),
+            .padding(vertical = spec.layout.rowVerticalPaddingDp.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -494,7 +516,7 @@ private fun DossierSettingRow(
             if (badgeText != null) {
                 Box(
                     modifier = Modifier
-                        .background(badgeColor)
+                        .background(badgeColor, RoundedCornerShape(spec.shape.chipRadiusDp.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     Text(
@@ -514,12 +536,14 @@ private fun DossierSettingRow(
             )
         }
     }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)),
-    )
+    if (dividerAlpha > 0f) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = dividerAlpha)),
+        )
+    }
 }
 
 @Composable
