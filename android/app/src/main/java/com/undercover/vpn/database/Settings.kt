@@ -194,6 +194,55 @@ object Settings {
     var customThemeJson by dataStore.string(SettingsKey.CUSTOM_THEME_JSON) { "" }
     var savedThemesJson by dataStore.string(SettingsKey.SAVED_THEMES_JSON) { "" }
     var hasSeenOnboarding by dataStore.boolean(SettingsKey.HAS_SEEN_ONBOARDING) { false }
+
+    private const val ONBOARDING_PREFS_NAME = "undercover_app_flags"
+
+    private fun onboardingPrefs() = runCatching {
+        Application.application.getSharedPreferences(ONBOARDING_PREFS_NAME, android.content.Context.MODE_PRIVATE)
+    }.getOrNull()
+
+    fun markOnboardingCompleted() {
+        runCatching { hasSeenOnboarding = true }
+        runCatching {
+            onboardingPrefs()?.edit()?.putBoolean(SettingsKey.HAS_SEEN_ONBOARDING, true)?.apply()
+        }
+    }
+
+    fun isOnboardingCompleted(): Boolean {
+        val roomFlag = runCatching { hasSeenOnboarding }.getOrDefault(false)
+        val prefsFlag = runCatching {
+            onboardingPrefs()?.getBoolean(SettingsKey.HAS_SEEN_ONBOARDING, false) == true
+        }.getOrDefault(false)
+
+        if (roomFlag || prefsFlag) {
+            if (!roomFlag || !prefsFlag) {
+                markOnboardingCompleted()
+            }
+            return true
+        }
+
+        val hasSelected = runCatching { selectedProfile > 0L }.getOrDefault(false)
+        val hasProfiles = if (hasSelected) {
+            true
+        } else {
+            runCatching {
+                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    ProfileManager.list().isNotEmpty()
+                }
+            }.getOrDefault(false)
+        }
+
+        val skip = OnboardingPolicy.shouldSkipOnboarding(
+            roomHasSeen = roomFlag,
+            prefsHasSeen = prefsFlag,
+            selectedProfileId = if (hasSelected) 1L else -1L,
+            hasExistingProfiles = hasProfiles,
+        )
+        if (skip) {
+            markOnboardingCompleted()
+        }
+        return skip
+    }
     var isProMode by dataStore.boolean(SettingsKey.IS_PRO_MODE) { false }
     var isUserInRussia by dataStore.boolean(SettingsKey.IS_USER_IN_RUSSIA) { false }
 
@@ -321,6 +370,15 @@ object ThemeState {
         }
         setTheme(if (nextDark) 2 else 1)
     }
+}
+
+object OnboardingPolicy {
+    fun shouldSkipOnboarding(
+        roomHasSeen: Boolean,
+        prefsHasSeen: Boolean,
+        selectedProfileId: Long,
+        hasExistingProfiles: Boolean,
+    ): Boolean = roomHasSeen || prefsHasSeen || selectedProfileId > 0L || hasExistingProfiles
 }
 
 object AppModeState {

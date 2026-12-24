@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -92,22 +93,28 @@ fun SFANavHost(
     onToggleConnection: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val startDestination = remember {
+        if (com.undercover.vpn.database.Settings.isOnboardingCompleted()) {
+            Screen.Dashboard.route
+        } else {
+            "onboarding"
+        }
+    }
     NavHost(
         navController = navController,
-        startDestination = if (com.undercover.vpn.database.Settings.hasSeenOnboarding) Screen.Dashboard.route else "onboarding",
+        startDestination = startDestination,
         modifier = modifier,
     ) {
         composable("onboarding") {
             com.undercover.vpn.compose.screen.onboarding.OnboardingScreen(
                 onFinish = {
-                    kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        com.undercover.vpn.database.Settings.hasSeenOnboarding = true
-                    }
+                    com.undercover.vpn.database.Settings.markOnboardingCompleted()
                     navController.navigate(Screen.Dashboard.route) {
                         popUpTo("onboarding") { inclusive = true }
                     }
                 },
                 onOpenSetupRouting = {
+                    com.undercover.vpn.database.Settings.markOnboardingCompleted()
                     navController.navigate("setup_routing") {
                         popUpTo("onboarding") { inclusive = true }
                     }
@@ -117,9 +124,7 @@ fun SFANavHost(
 
         composable("setup_routing") {
             com.undercover.vpn.compose.screen.setup.SetupRoutingScreen(onFinish = {
-                kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    com.undercover.vpn.database.Settings.hasSeenOnboarding = true
-                }
+                com.undercover.vpn.database.Settings.markOnboardingCompleted()
                 navController.navigate(Screen.Dashboard.route) {
                     popUpTo("setup_routing") { inclusive = true }
                 }

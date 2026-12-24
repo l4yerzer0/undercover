@@ -225,7 +225,7 @@ class MainActivity :
         }
 
         lifecycleScope.launch(Dispatchers.IO) {
-            if (Settings.hasSeenOnboarding && !Settings.isProMode) {
+            if (Settings.isOnboardingCompleted() && !Settings.isProMode) {
                 runCatching {
                     val userProfiles = com.undercover.vpn.database.UserProfileManager.list()
                     if (userProfiles.size > 1 || userProfiles.any { it.dualServerEnabled || it.channels.isNotEmpty() }) {
@@ -680,7 +680,7 @@ class MainActivity :
                         scope.launch {
                             when (val result = importHandler.importFromQRCode(configString)) {
                                 is ProfileImportHandler.ImportResult.Success -> {
-                                    Settings.hasSeenOnboarding = true
+                                    Settings.markOnboardingCompleted()
                                     Toast.makeText(this@MainActivity, R.string.onboarding_profile_imported, Toast.LENGTH_SHORT).show()
                                     navController.navigate(ProfileRoutes.editProfile(result.profile.id)) {
                                         launchSingleTop = true
